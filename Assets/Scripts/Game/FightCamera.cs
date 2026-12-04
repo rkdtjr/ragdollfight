@@ -34,7 +34,7 @@ namespace RagdollFight
         public float Yaw { get; private set; }
         float pitch = 18f;
         Vector3 pivot, pivotVel, overviewVel;
-        const int ObstacleMask = ~(1 << Ragdoll.FighterLayer);
+        const int ObstacleMask = ~((1 << Ragdoll.FighterLayer) | (1 << Spinner.Layer));
 
         /// <summary>조작 기준 회전 (수평 방향만). 키보드 이동을 이 방향 기준으로 바꾼다.</summary>
         public Quaternion ControlFrame => Quaternion.Euler(0f, Yaw, 0f);

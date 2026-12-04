@@ -3,7 +3,7 @@ using UnityEngine;
 namespace RagdollFight
 {
     /// <summary>
-    /// 랜덤 봇: 0.3~0.8초마다 아무 행동이나 고른다. (학습 상대 다양화용)
+    /// 무작위 봇: 0.3~0.8초마다 아무 행동이나 고른다. (학습 상대 다양화용)
     /// </summary>
     public class RandomBotInput : IFighterInputSource
     {
@@ -31,7 +31,7 @@ namespace RagdollFight
     }
 
     /// <summary>
-    /// 잡기 봇: 다가가서 잡고, 상대를 가장자리 쪽으로 끌고 간 뒤
+    /// 밀어내기 봇: 다가가서 잡고, 상대를 가장자리 쪽으로 끌고 간 뒤
     /// 상대가 가장자리 근처에 오면 놓고 가운데로 물러난다 (같이 떨어지지 않는다).
     /// </summary>
     public class GrabBotInput : IFighterInputSource

@@ -141,7 +141,7 @@ namespace RagdollFight
         float walkPhase;
         float jumpTimer;
         float koTimer;
-        const int GroundMask = ~(1 << Ragdoll.FighterLayer);
+        const int GroundMask = ~((1 << Ragdoll.FighterLayer) | (1 << Spinner.Layer));
 
         /// <summary>Ragdoll을 만든 직후 한 번 호출한다.</summary>
         public void Init()
@@ -196,7 +196,11 @@ namespace RagdollFight
                 float err = targetHeight - hit.distance;
                 float accel = g + hoverSpring * err - hoverDamper * hips.linearVelocity.y;
                 accel = Mathf.Clamp(accel, 0f, 3f * g);
-                hips.AddForce(Vector3.up * (accel * Body.TotalMass * b), ForceMode.Force);
+                Vector3 hover = Vector3.up * (accel * Body.TotalMass * b);
+                hips.AddForce(hover, ForceMode.Force);
+                // 작용·반작용: 몸을 띄우는 만큼 밟고 선 바닥을 누른다 (기울어지는 경기장이 무게를 느끼게)
+                var groundRb = hit.rigidbody;
+                if (groundRb != null && !groundRb.isKinematic) groundRb.AddForceAtPosition(-hover, hit.point, ForceMode.Force);
             }
 
             // ── 바라보는 방향 ──

@@ -29,9 +29,9 @@ namespace RagdollFight
         public FighterAgent Agent { get; private set; }
         public FighterController[] Fighters { get; } = new FighterController[2];
 
-        public enum Bot { Rush, Grab, Random, Fsm } // Fsm = 평가 전용 (BotWeights에 없어서 학습 때는 안 나온다)
+        public enum Bot { Rush, Grab, Random, Fsm, JumpRush } // Fsm = 평가 전용 (가중치 0이라 학습 때는 안 나온다)
         /// <summary>판마다 상대 봇을 뽑는 비율 (Rush, Grab, Random)</summary>
-        public static float[] BotWeights = { 0.4f, 0.4f, 0.2f };
+        public static float[] BotWeights = { 0.4f, 0.4f, 0.2f, 0f, 0f }; // enum 순서: Rush, Grab, Random, Fsm, JumpRush
         /// <summary>평가 때 한 종류만 쓰려면 지정 (null = 섞어서)</summary>
         public static Bot? ForcedBot;
         /// <summary>AI vs AI 평가: 상대(P2)도 이 모델로 조종한다 (null = 봇)</summary>
@@ -86,6 +86,7 @@ namespace RagdollFight
                 Bot.Grab => new GrabBotInput(Fighters[1], Fighters[0], this),
                 Bot.Random => new RandomBotInput(Fighters[1]),
                 Bot.Fsm => new FsmBotInput(Fighters[1], Fighters[0], this),
+                Bot.JumpRush => new JumpRushBotInput(Fighters[1], Fighters[0]),
                 _ => new RushBotInput(Fighters[1], Fighters[0]),
             };
 
@@ -101,6 +102,9 @@ namespace RagdollFight
                 Fighters[i].ResetFighter(pos, rot);
             }
             Arena.SetRadius(arenaRadius);
+            Arena.ResetSpinner(axis);
+            Arena.ResetSweeper(axis);
+            Arena.ResetTilt();
             TimeLeft = roundTime;
             judge.Reset();
         }
@@ -109,6 +113,7 @@ namespace RagdollFight
         public float BaseRadius => arenaRadius;
         public float CurrentRadius => Arena.CurrentRadius;
         public float RoundTime => roundTime;
+        public Spinner Spinner => Arena.ActiveSpinner;
 
         static Bot PickBot()
         {

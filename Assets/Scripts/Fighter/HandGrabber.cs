@@ -21,7 +21,7 @@ namespace RagdollFight
 
         FixedJoint joint;
         Collider worldCollider;
-        Vector3 worldAnchor;
+        Vector3 worldAnchorLocal; // 잡은 지점 (잡은 물체 기준 좌표)
         static readonly Collider[] overlapBuffer = new Collider[16];
 
         public bool IsGrabbing => joint != null;
@@ -45,7 +45,7 @@ namespace RagdollFight
         /// <summary>손끝 위치 (아래팔 캡슐의 끝).</summary>
         public Vector3 TipPosition => transform.TransformPoint(0f, -1f, 0f);
         /// <summary>고정 물체를 잡은 지점</summary>
-        public Vector3 WorldAnchor => worldAnchor;
+        public Vector3 WorldAnchor => worldCollider != null ? worldCollider.transform.TransformPoint(worldAnchorLocal) : Vector3.zero;
 
         /// <summary>
         /// 잡기 버튼을 누르고 있는 동안 매 스텝 호출된다. 손끝 주변에서 가장 가까운 물체에 붙는다.
@@ -80,16 +80,18 @@ namespace RagdollFight
             joint.breakForce = bf;
             joint.breakTorque = bf;
             joint.enableCollision = false;
-            if (target != null)
+            var fighter = target != null ? target.GetComponentInParent<FighterController>() : null;
+            if (fighter != null)
             {
-                GrabbedFighter = target.GetComponentInParent<FighterController>();
+                GrabbedFighter = fighter;
                 worldCollider = null;
             }
             else
             {
+                // 바닥·벽·기울어지는 경기장
                 GrabbedFighter = null;
                 worldCollider = best;
-                worldAnchor = best.ClosestPoint(tip);
+                worldAnchorLocal = best.transform.InverseTransformPoint(best.ClosestPoint(tip));
             }
         }
 
@@ -100,7 +102,7 @@ namespace RagdollFight
         {
             if (joint == null || worldCollider == null) return;
             if (!worldCollider || !worldCollider.enabled ||
-                (worldCollider.ClosestPoint(worldAnchor) - worldAnchor).sqrMagnitude > 0.15f * 0.15f)
+                (worldCollider.ClosestPoint(WorldAnchor) - WorldAnchor).sqrMagnitude > 0.15f * 0.15f)
                 Release();
         }
 

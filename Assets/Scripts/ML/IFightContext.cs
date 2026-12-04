@@ -12,6 +12,8 @@ namespace RagdollFight
         float CurrentRadius { get; }
         float TimeLeft { get; }
         float RoundTime { get; }
+        /// <summary>돌고 있는 회전 막대 (없으면 null)</summary>
+        Spinner Spinner { get; }
     }
 
     public static class FightContextExtensions

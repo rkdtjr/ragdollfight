@@ -13,6 +13,7 @@ namespace RagdollFight
     ///   -mutualFall X 동시 낙하 보상 (기본 -0.5)
     ///   -model NAME   평가할 모델 (Resources/NAME.onnx, 기본 AI_B)
     ///   -opponentModel NAME  상대도 AI로 (AI vs AI 평가)
+    ///   -spinner 0|1  회전 막대 (기본 0), -spinnerSpeed X 회전 속도 rad/s
     ///   -selfplay R   경기장 중 비율 R을 셀프 플레이(AI vs AI 학습)로, 나머지는 봇 상대 (기본 0)
     /// </summary>
     public class TrainingManager : MonoBehaviour
@@ -26,6 +27,8 @@ namespace RagdollFight
         public static float MutualFallReward = -0.5f;
         public static float SelfPlayRatio = 0f;
 
+        static string recordDir;
+        static int recordFrames = 600;
         static string modelName = "AI_B";
         static string opponentModelName;
 
@@ -63,14 +66,30 @@ namespace RagdollFight
                 if (args[i] == "-shaping") Shaping = args[i + 1] != "0";
                 if (args[i] == "-mutualFall" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float mf)) MutualFallReward = mf;
                 if (args[i] == "-model") modelName = args[i + 1];
+                if (args[i] == "-spinnerObs") FighterAgent.TrainWithSpinnerObs = args[i + 1] != "0";
+                if (args[i] == "-recordDir") recordDir = args[i + 1];
+                if (args[i] == "-recordFrames" && int.TryParse(args[i + 1], out int rf)) recordFrames = rf;
+                if (args[i] == "-vision") FighterAgent.TrainWithVision = args[i + 1] != "0";
+                if (args[i] == "-tilt") Arena.TiltEnabled = args[i + 1] != "0";
+                if (args[i] == "-tiltSpring" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float tk)) Arena.TiltSpring = tk;
+                if (args[i] == "-rim") RimSweeper.Enabled = args[i + 1] != "0";
+                if (args[i] == "-rimPeriod" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float rp)) RimSweeper.Period = rp;
+                if (args[i] == "-spinner") Spinner.Enabled = args[i + 1] != "0";
+                if (args[i] == "-spinnerSpeed" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float ss)) Spinner.Speed = ss;
                 if (args[i] == "-rushGrab") RushBotInput.GrabEnabled = args[i + 1] != "0";
                 if (args[i] == "-rules" && System.Enum.TryParse(args[i + 1], true, out RuleSet rs)) FighterController.Rules = rs;
                 if (args[i] == "-selfplay" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float sp)) SelfPlayRatio = sp;
                 if (args[i] == "-opponentModel") opponentModelName = args[i + 1];
+                if (args[i] == "-jumpRushWeight" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float jw))
+                {
+                    // 점프 돌진 봇을 학습 상대에 비율 jw로 섞는다 (나머지 봇은 원래 비율대로 줄인다)
+                    for (int k = 0; k < TrainingArena.BotWeights.Length; k++) TrainingArena.BotWeights[k] *= 1f - jw;
+                    TrainingArena.BotWeights[(int)TrainingArena.Bot.JumpRush] = jw;
+                }
                 if (args[i] == "-bot" && System.Enum.TryParse(args[i + 1], true, out TrainingArena.Bot b)) TrainingArena.ForcedBot = b;
             }
 
-            Debug.Log($"[Reward] shaping={(Shaping ? "B" : "A")} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled}");
+            Debug.Log($"[Reward] shaping={(Shaping ? "B" : "A")} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} spinner={(Spinner.Enabled ? Spinner.Speed : 0f)} rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)} tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)} spinnerObs={FighterAgent.TrainWithSpinnerObs} vision={FighterAgent.TrainWithVision} rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled} botWeights={string.Join("/", TrainingArena.BotWeights)}");
             int selfPlayArenas = evalGames > 0 ? 0 : Mathf.RoundToInt(arenaCount * SelfPlayRatio);
             Unity.InferenceEngine.ModelAsset model = null;
             if (evalGames > 0)
@@ -79,7 +98,7 @@ namespace RagdollFight
                 if (opponentModelName != null)
                     TrainingArena.OpponentModel = Resources.Load<Unity.InferenceEngine.ModelAsset>(opponentModelName);
                 string vs = opponentModelName != null ? $"AI {opponentModelName}" : (TrainingArena.ForcedBot?.ToString() ?? "mix");
-                Debug.Log($"[Eval] {evalGames} games, {modelName} vs {vs}, rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled}");
+                Debug.Log($"[Eval] {evalGames} games, {modelName} vs {vs}, spinner={(Spinner.Enabled ? Spinner.Speed : 0f)}, rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)}, tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)}, rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled}");
                 if (model == null || (opponentModelName != null && TrainingArena.OpponentModel == null))
                 {
                     Debug.LogError("[Eval] model not found in Resources");
@@ -110,6 +129,13 @@ namespace RagdollFight
                 cam.transform.LookAt(center);
                 cam.backgroundColor = new Color(0.12f, 0.13f, 0.16f);
                 cam.clearFlags = CameraClearFlags.SolidColor;
+            }
+
+            if (recordDir != null)
+            {
+                var rec = gameObject.AddComponent<FrameRecorder>();
+                rec.dir = recordDir;
+                rec.maxFrames = recordFrames;
             }
         }
     }

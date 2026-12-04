@@ -30,7 +30,16 @@ namespace RagdollFight.EditorTools
             Physics.simulationMode = SimulationMode.Script;
             try
             {
-                Arena.Create(null, 5f);
+                var snapArena = Arena.Create(null, 5f);
+                if (System.Array.IndexOf(args, "-withRim") >= 0)
+                {
+                    var rs = RimSweeper.Create(snapArena.transform, 5f);
+                    rs.autoStep = false;
+                    rs.ResetSweep(Vector3.right, 5f);
+                    for (int k = 0; k < 60; k++) rs.Step(0.02f);
+                }
+                if (System.Array.IndexOf(args, "-withSpinner") >= 0)
+                    Spinner.Create(snapArena.transform, 5f).transform.rotation = Quaternion.Euler(0f, 35f, 0f);
                 var light = new GameObject("Sun").AddComponent<Light>();
                 light.type = LightType.Directional;
                 light.transform.rotation = Quaternion.Euler(45f, -35f, 0f);
@@ -68,6 +77,18 @@ namespace RagdollFight.EditorTools
                 tex.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
                 tex.Apply();
                 File.WriteAllBytes(output, tex.EncodeToPNG());
+
+                // 비전 모드 AI가 보는 화면 (64x64)도 같이 저장한다: 빨강(A) 기준
+                var vcam = new GameObject("VisionCam").AddComponent<Camera>();
+                FighterAgent.AimVisionCamera(vcam, Vector3.zero, 5f, a.Facing);
+                var vrt = new RenderTexture(FighterAgent.VisionPixels, FighterAgent.VisionPixels, 24);
+                vcam.targetTexture = vrt;
+                vcam.Render();
+                RenderTexture.active = vrt;
+                var vtex = new Texture2D(FighterAgent.VisionPixels, FighterAgent.VisionPixels, TextureFormat.RGB24, false);
+                vtex.ReadPixels(new Rect(0, 0, FighterAgent.VisionPixels, FighterAgent.VisionPixels), 0, 0);
+                vtex.Apply();
+                File.WriteAllBytes(Path.ChangeExtension(output, null) + "_vision.png", vtex.EncodeToPNG());
                 RenderTexture.active = null;
                 Debug.Log("[Snapshot] saved " + output);
             }

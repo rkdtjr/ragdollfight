@@ -20,6 +20,44 @@ namespace RagdollFight
     public class FighterAgent : Agent, IFighterInputSource
     {
         public const int ObservationSize = 40;
+        /// <summary>회전 막대 관측 (sin 2θ, cos 2θ, 각속도)</summary>
+        public const int SpinnerObservationSize = 3;
+        /// <summary>학습할 때 막대를 관측에 넣을지 (-spinnerObs 1). 모델 추론은 파일 이름으로 정한다.</summary>
+        public static bool TrainWithSpinnerObs;
+        /// <summary>이름이 AI_Bar로 시작하는 모델은 막대까지 보는 43차원 모델이다.</summary>
+        public static bool ModelSeesSpinner(Unity.InferenceEngine.ModelAsset m) => m.name.StartsWith("AI_Bar");
+        public bool SeesSpinner { get; private set; }
+
+        // ── 비전 모드 (번외 실험) ──
+        // 숫자 입력은 내 몸 감각과 남은 시간만 (17), 상대와 경기장은 위에서 내려다보는 카메라 화면으로만 본다.
+        // 기준 좌표계도 "상대 쪽"이 아니라 "내가 보는 쪽"이다 (상대 위치가 새지 않게).
+        public const int VisionVectorSize = 17;
+        public const int VisionPixels = 64;
+        public static bool TrainWithVision;
+        public static bool ModelUsesVision(Unity.InferenceEngine.ModelAsset m) => m.name.StartsWith("AI_Vis");
+        public bool UsesVision { get; private set; }
+        Camera visionCamera;
+
+        /// <summary>경기장 중심 위에서 내려다보고, 화면 위쪽이 내가 보는 방향이 되게 카메라를 맞춘다.</summary>
+        public static void AimVisionCamera(Camera cam, Vector3 center, float radius, Vector3 facing)
+        {
+            facing.y = 0f;
+            if (facing.sqrMagnitude < 1e-4f) facing = Vector3.forward;
+            cam.transform.SetPositionAndRotation(center + Vector3.up * 15f, Quaternion.LookRotation(Vector3.down, facing.normalized));
+            cam.orthographic = true;
+            cam.orthographicSize = radius + 0.8f;
+            cam.nearClipPlane = 1f;
+            cam.farClipPlane = 25f;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+        }
+
+        /// <summary>막대는 반 바퀴마다 같은 모양이라 2θ로 나타낸다. frame = 월드 → 기준 좌표계.</summary>
+        public static Vector3 SpinnerObs(Quaternion frame, float angleDeg, float angularVelocity)
+        {
+            Vector3 d = frame * (Quaternion.Euler(0f, angleDeg, 0f) * Vector3.right);
+            return new Vector3(2f * d.x * d.z, d.x * d.x - d.z * d.z, angularVelocity);
+        }
         public static readonly int[] ActionBranches = { 9, 2, 2, 2, 2, 3 };
 
         [Header("Shaping rewards (보상 B)")]
@@ -61,7 +99,26 @@ namespace RagdollFight
             go.transform.SetParent(parent, false);
             var bp = go.AddComponent<Unity.MLAgents.Policies.BehaviorParameters>();
             bp.BehaviorName = "Fighter";
-            bp.BrainParameters.VectorObservationSize = ObservationSize;
+            bool sees = model != null ? ModelSeesSpinner(model) : TrainWithSpinnerObs;
+            bool vision = model != null ? ModelUsesVision(model) : TrainWithVision;
+            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0);
+            Camera visionCam = null;
+            if (vision)
+            {
+                var camGo = new GameObject("VisionCamera");
+                camGo.transform.SetParent(go.transform, false);
+                visionCam = camGo.AddComponent<Camera>();
+                visionCam.enabled = false; // 센서가 판단할 때만 직접 그린다
+                AimVisionCamera(visionCam, env.Center, env.BaseRadius, self.Facing);
+                var cs = go.AddComponent<Unity.MLAgents.Sensors.CameraSensorComponent>();
+                cs.Camera = visionCam;
+                cs.SensorName = "TopDown";
+                cs.Width = VisionPixels;
+                cs.Height = VisionPixels;
+                cs.Grayscale = false;
+                cs.ObservationStacks = 2;
+                cs.CompressionType = Unity.MLAgents.Sensors.SensorCompressionType.None;
+            }
             bp.BrainParameters.ActionSpec = ActionSpec.MakeDiscrete(ActionBranches);
             bp.TeamId = teamId; // 셀프 플레이: 0과 1이 서로 다른 팀
             if (model != null)
@@ -71,6 +128,9 @@ namespace RagdollFight
             }
             var agent = go.AddComponent<FighterAgent>();
             agent.Env = env;
+            agent.SeesSpinner = sees;
+            agent.UsesVision = vision;
+            agent.visionCamera = visionCam;
             agent.Self = self;
             agent.Opponent = opponent;
             var dr = go.AddComponent<DecisionRequester>();
@@ -93,6 +153,14 @@ namespace RagdollFight
 
         void UpdateFrame()
         {
+            if (UsesVision)
+            {
+                Vector3 f = Self.Facing;
+                f.y = 0f;
+                if (f.sqrMagnitude > 0.01f) frame = Quaternion.Inverse(Quaternion.LookRotation(f.normalized, Vector3.up));
+                if (visionCamera != null) AimVisionCamera(visionCamera, Env.Center, Env.BaseRadius, Self.Facing);
+                return;
+            }
             Vector3 d = Opponent.Body[Part.Hips].position - Self.Body[Part.Hips].position;
             d.y = 0f;
             if (d.sqrMagnitude > 0.01f) frame = Quaternion.Inverse(Quaternion.LookRotation(d.normalized, Vector3.up));
@@ -110,6 +178,24 @@ namespace RagdollFight
             UpdateFrame();
             float r0 = Env.BaseRadius;
             Vector3 c = Env.Center;
+
+            if (UsesVision)
+            {
+                // 내 몸 감각 (17): 상대·경기장 정보는 넣지 않는다
+                var vh = Self.Body[Part.Hips];
+                s.AddObservation(vh.position.y - c.y);
+                s.AddObservation(frame * vh.linearVelocity / 5f);              // 3
+                s.AddObservation(frame * Self.Body[Part.Chest].transform.up);   // 3
+                s.AddObservation(Self.IsGrounded);
+                s.AddObservation(Self.Consciousness);
+                s.AddObservation(Self.Stamina);
+                s.AddObservation(Self.IsLifted);
+                s.AddObservation(Self.IsHanging);
+                AddHand(s, Self.LeftHand);                                      // 2
+                AddHand(s, Self.RightHand);                                     // 2
+                s.AddObservation(Env.TimeLeft / Env.RoundTime);
+                return;
+            }
 
             // --- 나 (19) ---
             var hips = Self.Body[Part.Hips];
@@ -149,6 +235,13 @@ namespace RagdollFight
             // --- 경기 (2) ---
             s.AddObservation(Env.CurrentRadius / r0);
             s.AddObservation(Env.TimeLeft / Env.RoundTime);
+
+            // --- 회전 막대 (3, 막대를 보는 모델만. 막대가 없으면 0) ---
+            if (SeesSpinner)
+            {
+                var sp = Env.Spinner;
+                s.AddObservation(sp != null ? SpinnerObs(frame, sp.Angle, sp.AngularVelocity) : Vector3.zero);
+            }
         }
 
         static void AddHand(VectorSensor s, HandGrabber h)

@@ -8,7 +8,7 @@ namespace RagdollFight
     /// </summary>
     public class ArenaGame : MonoBehaviour, IFightContext
     {
-        public enum Opponent { RushBot, GrabBot, RandomBot, FsmBot, AI, Keyboard2P, Idle, Watch_AI_vs_Rush, Watch_AI_vs_AI }
+        public enum Opponent { RushBot, GrabBot, RandomBot, FsmBot, AI, Keyboard2P, Idle, Watch_AI_vs_Rush, Watch_AI_vs_AI, JumpRushBot }
 
         [Header("Match")]
         public Opponent opponent = Opponent.RushBot;
@@ -24,6 +24,8 @@ namespace RagdollFight
         [Header("Rules")]
         [Tooltip("Physics = 원작처럼 물리만 (악력 무한, 팔 힘으로 들기·기어오르기). Stamina = 악력 게이지 규칙 (기존 모델 학습 규칙). 게임 중 설정 창에서 바꿀 수 있다.")]
         public RuleSet rules = RuleSet.Physics;
+        [Tooltip("회전 막대 장애물. 게임 중 설정 창에서 바꿀 수 있다.")]
+        public bool spinner = false;
 
         [Header("Physics")]
         public float fixedTimestep = 0.01f;
@@ -32,25 +34,26 @@ namespace RagdollFight
         /// <summary>설정 창에서 고르는 AI 모델 (Assets/Resources/파일이름.onnx)</summary>
         static readonly (string file, string label)[] AiModels =
         {
-            ("AI_PhysSP", "물리만 셀프플레이"),
-            ("AI_PhysB", "물리만 보상 B"),
-            ("AI_PhysNG", "물리만 (잡지 않는 러쉬봇)"),
-            ("AI_SP5M", "셀프플레이 500만"),
-            ("AI_SP2M", "셀프플레이 200만"),
-            ("AI_B", "보상 B"),
-            ("AI_A", "보상 A"),
-            ("AI_mix2", "mix2"),
+            ("AI_BarSee", "악력 · 보상 B · 막대 봄 (43차원)"),
+            ("AI_BlindBar", "악력 · 보상 B · 막대 못 봄"),
+            ("AI_PhysSP", "물리만 · 보상 B · 셀프플레이 300만"),
+            ("AI_PhysB", "물리만 · 보상 B"),
+            ("AI_SP5M", "악력 · 보상 B · 셀프플레이 500만"),
+            ("AI_SP2M", "악력 · 보상 B · 셀프플레이 200만"),
+            ("AI_B", "악력 · 보상 B"),
+            ("AI_A", "악력 · 보상 A"),
+            ("AI_mix2", "악력 · 보상 B 초기판"),
         };
         int aiIndex;      // 파랑(P2) AI 모델
-        int p1AiIndex = 5; // AI끼리 관전할 때 빨강(P1) AI 모델
+        int p1AiIndex = 6; // AI끼리 관전할 때 빨강(P1) AI 모델
         bool settingsOpen;
         Vector2 settingsScroll;
 
         static readonly (Opponent value, string label)[] OpponentLabels =
         {
-            (Opponent.RushBot, "러쉬 봇"), (Opponent.GrabBot, "잡기 봇"), (Opponent.RandomBot, "랜덤 봇"), (Opponent.FsmBot, "FSM 봇 (평가용)"),
-            (Opponent.AI, "AI"), (Opponent.Keyboard2P, "2인 (키보드)"), (Opponent.Idle, "가만히"),
-            (Opponent.Watch_AI_vs_Rush, "관전: 러쉬 봇 vs AI"), (Opponent.Watch_AI_vs_AI, "관전: AI vs AI"),
+            (Opponent.RushBot, "돌진 봇"), (Opponent.GrabBot, "밀어내기 봇"), (Opponent.RandomBot, "무작위 봇"), (Opponent.JumpRushBot, "점프 돌진 봇"), (Opponent.FsmBot, "만능 봇 (평가용)"),
+            (Opponent.AI, "AI"), (Opponent.Keyboard2P, "2인 (키보드)"), (Opponent.Idle, "허수아비"),
+            (Opponent.Watch_AI_vs_Rush, "관전: 돌진 봇 vs AI"), (Opponent.Watch_AI_vs_AI, "관전: AI vs AI"),
         };
         FighterAgent p1Agent;
 
@@ -62,6 +65,7 @@ namespace RagdollFight
         public float CurrentRadius => arena.CurrentRadius;
         public float TimeLeft => roundTimer;
         public float RoundTime => roundTime;
+        public Spinner Spinner => arena.ActiveSpinner;
 
         FighterAgent aiAgent;
         readonly RingOutJudge judge = new RingOutJudge();
@@ -79,6 +83,7 @@ namespace RagdollFight
         {
             Time.fixedDeltaTime = fixedTimestep;
             FighterController.Rules = rules;
+            Spinner.Enabled = spinner;
             Physics.defaultSolverIterations = 12;
             Physics.defaultSolverVelocityIterations = 4;
 
@@ -107,6 +112,7 @@ namespace RagdollFight
                 var m1 = Resources.Load<Unity.InferenceEngine.ModelAsset>(AiModels[p1AiIndex].file);
                 if (m1 != null)
                 {
+                    DropIfObsDiffers(ref p1Agent, m1);
                     if (p1Agent == null) p1Agent = FighterAgent.Create(transform, this, Fighters[0], Fighters[1], m1);
                     else
                     {
@@ -119,7 +125,7 @@ namespace RagdollFight
             }
             if (opponent == Opponent.Watch_AI_vs_Rush)
             {
-                // 관전: P1(빨강) = 러쉬봇, P2(파랑) = AI
+                // 관전: P1(빨강) = 돌진 봇, P2(파랑) = AI
                 Fighters[0].InputSource = new RushBotInput(Fighters[0], Fighters[1]);
                 cam.mode = FightCamera.Mode.Overview;
             }
@@ -128,6 +134,7 @@ namespace RagdollFight
                 case Opponent.RushBot: Fighters[1].InputSource = new RushBotInput(Fighters[1], Fighters[0]); break;
                 case Opponent.GrabBot: Fighters[1].InputSource = new GrabBotInput(Fighters[1], Fighters[0], this); break;
                 case Opponent.RandomBot: Fighters[1].InputSource = new RandomBotInput(Fighters[1]); break;
+                case Opponent.JumpRushBot: Fighters[1].InputSource = new JumpRushBotInput(Fighters[1], Fighters[0]); break;
                 case Opponent.FsmBot: Fighters[1].InputSource = new FsmBotInput(Fighters[1], Fighters[0], this); break;
                 case Opponent.AI:
                 case Opponent.Watch_AI_vs_Rush:
@@ -139,6 +146,7 @@ namespace RagdollFight
                         Fighters[1].InputSource = new RushBotInput(Fighters[1], Fighters[0]);
                         break;
                     }
+                    DropIfObsDiffers(ref aiAgent, aiModel);
                     if (aiAgent == null) aiAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], aiModel);
                     else
                     {
@@ -150,6 +158,14 @@ namespace RagdollFight
                 case Opponent.Keyboard2P: Fighters[1].InputSource = new KeyboardInputSource(KeyboardInputSource.Scheme.Arrows, cam); break;
                 default: Fighters[1].InputSource = new IdleInput(); break;
             }
+        }
+
+        /// <summary>관측 크기가 다른 모델로 바꿀 때는 에이전트를 새로 만들어야 한다 (40차원 ↔ 43차원).</summary>
+        static void DropIfObsDiffers(ref FighterAgent agent, Unity.InferenceEngine.ModelAsset model)
+        {
+            if (agent == null || agent.SeesSpinner == FighterAgent.ModelSeesSpinner(model)) return;
+            Destroy(agent.gameObject);
+            agent = null;
         }
 
         Unity.InferenceEngine.ModelAsset LoadAiModel() =>
@@ -207,6 +223,9 @@ namespace RagdollFight
             cam.SnapBehind(Fighters[0].Facing);
             roundTimer = roundTime;
             arena.SetRadius(arenaRadius);
+            arena.ResetSpinner(Vector3.right);
+            arena.ResetSweeper(Vector3.right);
+            arena.ResetTilt();
             endTimer = -1f;
             message = "";
             judge.Reset();
@@ -279,6 +298,12 @@ namespace RagdollFight
             if (r != (int)FighterController.Rules) { FighterController.Rules = (RuleSet)r; StartRound(); }
 
             GUILayout.Space(10);
+            GUILayout.Label("장애물", head);
+            int obCur = Spinner.Enabled ? 1 : RimSweeper.Enabled ? 2 : Arena.TiltEnabled ? 3 : 0;
+            int ob = GUILayout.Toolbar(obCur, new[] { "없음", "가운데 막대", "가장자리 막대", "기울어지는 바닥" }, btn, GUILayout.Height(30));
+            if (ob != obCur) { Spinner.Enabled = ob == 1; RimSweeper.Enabled = ob == 2; Arena.TiltEnabled = ob == 3; StartRound(); }
+
+            GUILayout.Space(10);
             GUILayout.Label("상대 (파랑)", head);
             int cur = System.Array.FindIndex(OpponentLabels, o => o.value == opponent);
             int sel = GUILayout.SelectionGrid(cur, System.Array.ConvertAll(OpponentLabels, o => o.label), 3, btn, GUILayout.Height(96));
@@ -288,13 +313,13 @@ namespace RagdollFight
             GUI.enabled = UsesAi;
             GUILayout.Space(10);
             GUILayout.Label("파랑 AI 모델", head);
-            int a = GUILayout.SelectionGrid(aiIndex, labels, 3, btn, GUILayout.Height(64));
+            int a = GUILayout.SelectionGrid(aiIndex, labels, 2, btn, GUILayout.Height(120));
             if (a != aiIndex) { aiIndex = a; ApplyOpponent(); StartRound(); }
 
             GUI.enabled = opponent == Opponent.Watch_AI_vs_AI;
             GUILayout.Space(10);
             GUILayout.Label("빨강 AI 모델 (AI vs AI 관전)", head);
-            int b = GUILayout.SelectionGrid(p1AiIndex, labels, 3, btn, GUILayout.Height(64));
+            int b = GUILayout.SelectionGrid(p1AiIndex, labels, 2, btn, GUILayout.Height(120));
             if (b != p1AiIndex) { p1AiIndex = b; ApplyOpponent(); StartRound(); }
             GUI.enabled = true;
 

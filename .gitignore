@@ -49,3 +49,6 @@ ml/results/*/run_logs/
 # ML-Agents가 에디터 실행 때 만드는 타이머 기록
 /Assets/ML-Agents/
 /Assets/ML-Agents.meta
+
+# 평가·학습 스크립트(ml/tools)의 로그와 중간 결과
+ml/tools_out/

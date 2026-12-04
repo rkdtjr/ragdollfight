@@ -1,0 +1,55 @@
+models A_stamina: 15=Fighter-1499948.onnx 20=Fighter-1999958.onnx 25=Fighter-2499869.onnx 30=final
+models B_stamina: 15=Fighter-1499782.onnx 20=Fighter-1999860.onnx 25=Fighter-2499977.onnx 30=final
+models A_physics: 15=Fighter-1499823.onnx 20=Fighter-1999772.onnx 25=Fighter-2499896.onnx 30=final
+models B_physics: 15=Fighter-1499956.onnx 20=Fighter-1999995.onnx 25=Fighter-2499809.onnx 30=final
+SPE A_stamina_15_vs_0 stamina SPE_A_stamina_15 vs SPE_A_stamina_0 || win 164 (82.0%)  loss 2  draw 34 (mutualFall 34)  ringOutWin 164  avgLen 11.0s
+SPE A_stamina_20_vs_0 stamina SPE_A_stamina_20 vs SPE_A_stamina_0 || win 185 (92.5%)  loss 1  draw 14 (mutualFall 12)  ringOutWin 185  avgLen 11.7s
+SPE A_stamina_25_vs_0 stamina SPE_A_stamina_25 vs SPE_A_stamina_0 || win 158 (79.0%)  loss 5  draw 37 (mutualFall 36)  ringOutWin 158  avgLen 9.2s
+SPE A_stamina_30_vs_0 stamina SPE_A_stamina_30 vs SPE_A_stamina_0 || win 152 (76.0%)  loss 3  draw 45 (mutualFall 45)  ringOutWin 152  avgLen 9.3s
+SPE A_stamina_20_vs_15 stamina SPE_A_stamina_20 vs SPE_A_stamina_15 || win 151 (75.5%)  loss 13  draw 36 (mutualFall 23)  ringOutWin 151  avgLen 17.0s
+SPE A_stamina_25_vs_20 stamina SPE_A_stamina_25 vs SPE_A_stamina_20 || win 101 (50.5%)  loss 40  draw 59 (mutualFall 31)  ringOutWin 101  avgLen 21.0s
+SPE A_stamina_30_vs_25 stamina SPE_A_stamina_30 vs SPE_A_stamina_25 || win 104 (52.0%)  loss 23  draw 73 (mutualFall 31)  ringOutWin 104  avgLen 23.0s
+SPE A_stamina_30_mirror stamina SPE_A_stamina_30 vs SPE_A_stamina_30 || win 54 (27.0%)  loss 49  draw 97 (mutualFall 34)  ringOutWin 54  avgLen 22.6s
+SPE A_stamina_30_Rush stamina SPE_A_stamina_30 vs bot:Rush || win 199 (99.5%)  loss 0  draw 1 (mutualFall 1)  ringOutWin 199  avgLen 6.5s
+SPE A_stamina_30_Grab stamina SPE_A_stamina_30 vs bot:Grab || win 197 (98.5%)  loss 0  draw 3 (mutualFall 3)  ringOutWin 197  avgLen 5.4s
+SPE A_stamina_30_Random stamina SPE_A_stamina_30 vs bot:Random || win 192 (96.0%)  loss 1  draw 7 (mutualFall 7)  ringOutWin 192  avgLen 6.3s
+SPE A_stamina_30_Fsm stamina SPE_A_stamina_30 vs bot:Fsm || win 196 (98.0%)  loss 0  draw 4 (mutualFall 4)  ringOutWin 196  avgLen 4.8s
+SPE B_stamina_15_vs_0 stamina SPE_B_stamina_15 vs SPE_B_stamina_0 || win 29 (14.5%)  loss 62  draw 109 (mutualFall 51)  ringOutWin 29  avgLen 26.2s
+SPE B_stamina_20_vs_0 stamina SPE_B_stamina_20 vs SPE_B_stamina_0 || win 58 (29.0%)  loss 31  draw 111 (mutualFall 46)  ringOutWin 58  avgLen 23.8s
+SPE B_stamina_25_vs_0 stamina SPE_B_stamina_25 vs SPE_B_stamina_0 || win 110 (55.0%)  loss 17  draw 73 (mutualFall 42)  ringOutWin 110  avgLen 20.4s
+SPE B_stamina_30_vs_0 stamina SPE_B_stamina_30 vs SPE_B_stamina_0 || win 110 (55.0%)  loss 16  draw 74 (mutualFall 62)  ringOutWin 110  avgLen 18.2s
+SPE B_stamina_20_vs_15 stamina SPE_B_stamina_20 vs SPE_B_stamina_15 || win 94 (47.0%)  loss 22  draw 84 (mutualFall 57)  ringOutWin 94  avgLen 21.2s
+SPE B_stamina_25_vs_20 stamina SPE_B_stamina_25 vs SPE_B_stamina_20 || win 84 (42.0%)  loss 35  draw 81 (mutualFall 42)  ringOutWin 84  avgLen 22.5s
+SPE B_stamina_30_vs_25 stamina SPE_B_stamina_30 vs SPE_B_stamina_25 || win 73 (36.5%)  loss 31  draw 96 (mutualFall 49)  ringOutWin 73  avgLen 23.1s
+SPE B_stamina_30_mirror stamina SPE_B_stamina_30 vs SPE_B_stamina_30 || win 49 (24.5%)  loss 52  draw 99 (mutualFall 49)  ringOutWin 49  avgLen 23.0s
+SPE B_stamina_30_Rush stamina SPE_B_stamina_30 vs bot:Rush || win 193 (96.5%)  loss 0  draw 7 (mutualFall 7)  ringOutWin 193  avgLen 8.5s
+SPE B_stamina_30_Grab stamina SPE_B_stamina_30 vs bot:Grab || win 193 (96.5%)  loss 0  draw 7 (mutualFall 7)  ringOutWin 193  avgLen 6.5s
+SPE B_stamina_30_Random stamina SPE_B_stamina_30 vs bot:Random || win 184 (92.0%)  loss 1  draw 15 (mutualFall 15)  ringOutWin 184  avgLen 7.3s
+SPE B_stamina_30_Fsm stamina SPE_B_stamina_30 vs bot:Fsm || win 194 (97.0%)  loss 0  draw 6 (mutualFall 6)  ringOutWin 194  avgLen 5.4s
+SPE A_physics_15_vs_0 physics SPE_A_physics_15 vs SPE_A_physics_0 || win 129 (64.5%)  loss 11  draw 60 (mutualFall 10)  ringOutWin 129  avgLen 21.7s
+SPE A_physics_20_vs_0 physics SPE_A_physics_20 vs SPE_A_physics_0 || win 107 (53.5%)  loss 7  draw 86 (mutualFall 12)  ringOutWin 107  avgLen 23.0s
+SPE A_physics_25_vs_0 physics SPE_A_physics_25 vs SPE_A_physics_0 || win 84 (42.0%)  loss 9  draw 107 (mutualFall 21)  ringOutWin 84  avgLen 24.0s
+SPE A_physics_30_vs_0 physics SPE_A_physics_30 vs SPE_A_physics_0 || win 86 (43.0%)  loss 10  draw 104 (mutualFall 25)  ringOutWin 86  avgLen 22.6s
+SPE A_physics_20_vs_15 physics SPE_A_physics_20 vs SPE_A_physics_15 || win 28 (14.0%)  loss 5  draw 167 (mutualFall 23)  ringOutWin 28  avgLen 28.2s
+SPE A_physics_25_vs_20 physics SPE_A_physics_25 vs SPE_A_physics_20 || win 27 (13.5%)  loss 16  draw 157 (mutualFall 23)  ringOutWin 27  avgLen 27.5s
+SPE A_physics_30_vs_25 physics SPE_A_physics_30 vs SPE_A_physics_25 || win 32 (16.0%)  loss 17  draw 151 (mutualFall 40)  ringOutWin 32  avgLen 26.6s
+SPE A_physics_30_mirror physics SPE_A_physics_30 vs SPE_A_physics_30 || win 22 (11.0%)  loss 24  draw 154 (mutualFall 41)  ringOutWin 22  avgLen 26.6s
+SPE A_physics_30_Rush physics SPE_A_physics_30 vs bot:Rush || win 37 (18.5%)  loss 2  draw 161 (mutualFall 83)  ringOutWin 37  avgLen 26.1s
+SPE A_physics_30_Grab physics SPE_A_physics_30 vs bot:Grab || win 178 (89.0%)  loss 2  draw 20 (mutualFall 14)  ringOutWin 178  avgLen 11.9s
+SPE A_physics_30_Random physics SPE_A_physics_30 vs bot:Random || win 199 (99.5%)  loss 0  draw 1 (mutualFall 1)  ringOutWin 199  avgLen 10.7s
+SPE A_physics_30_Fsm physics SPE_A_physics_30 vs bot:Fsm || win 144 (72.0%)  loss 1  draw 55 (mutualFall 52)  ringOutWin 144  avgLen 6.6s
+SPE B_physics_15_vs_0 physics SPE_B_physics_15 vs SPE_B_physics_0 || win 35 (17.5%)  loss 16  draw 149 (mutualFall 32)  ringOutWin 35  avgLen 25.2s
+SPE B_physics_20_vs_0 physics SPE_B_physics_20 vs SPE_B_physics_0 || win 52 (26.0%)  loss 13  draw 135 (mutualFall 23)  ringOutWin 52  avgLen 25.7s
+SPE B_physics_25_vs_0 physics SPE_B_physics_25 vs SPE_B_physics_0 || win 59 (29.5%)  loss 12  draw 129 (mutualFall 47)  ringOutWin 59  avgLen 22.6s
+SPE B_physics_30_vs_0 physics SPE_B_physics_30 vs SPE_B_physics_0 || win 62 (31.0%)  loss 7  draw 131 (mutualFall 59)  ringOutWin 62  avgLen 22.6s
+SPE B_physics_20_vs_15 physics SPE_B_physics_20 vs SPE_B_physics_15 || win 36 (18.0%)  loss 17  draw 147 (mutualFall 36)  ringOutWin 36  avgLen 24.4s
+SPE B_physics_25_vs_20 physics SPE_B_physics_25 vs SPE_B_physics_20 || win 34 (17.0%)  loss 21  draw 145 (mutualFall 45)  ringOutWin 34  avgLen 23.8s
+SPE B_physics_30_vs_25 physics SPE_B_physics_30 vs SPE_B_physics_25 || win 37 (18.5%)  loss 20  draw 143 (mutualFall 63)  ringOutWin 37  avgLen 23.1s
+SPE B_physics_30_mirror physics SPE_B_physics_30 vs SPE_B_physics_30 || win 31 (15.5%)  loss 25  draw 144 (mutualFall 49)  ringOutWin 31  avgLen 22.3s
+SPE B_physics_30_Rush physics SPE_B_physics_30 vs bot:Rush || win 26 (13.0%)  loss 5  draw 169 (mutualFall 72)  ringOutWin 26  avgLen 25.0s
+SPE B_physics_30_Grab physics SPE_B_physics_30 vs bot:Grab || win 177 (88.5%)  loss 2  draw 21 (mutualFall 11)  ringOutWin 177  avgLen 13.7s
+SPE B_physics_30_Random physics SPE_B_physics_30 vs bot:Random || win 182 (91.0%)  loss 0  draw 18 (mutualFall 18)  ringOutWin 182  avgLen 9.6s
+SPE B_physics_30_Fsm physics SPE_B_physics_30 vs bot:Fsm || win 149 (74.5%)  loss 4  draw 47 (mutualFall 43)  ringOutWin 149  avgLen 6.8s
+SPE AvsB_stamina_30 stamina SPE_A_stamina_30 vs SPE_B_stamina_30 || win 128 (64.0%)  loss 9  draw 63 (mutualFall 31)  ringOutWin 128  avgLen 21.3s
+SPE AvsB_physics_30 physics SPE_A_physics_30 vs SPE_B_physics_30 || win 15 (7.5%)  loss 67  draw 118 (mutualFall 46)  ringOutWin 15  avgLen 23.0s
+ALL DONE 06:38:20

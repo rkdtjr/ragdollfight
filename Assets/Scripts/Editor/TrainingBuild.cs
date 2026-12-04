@@ -31,6 +31,26 @@ namespace RagdollFight.EditorTools
             EditorSceneManager.SaveScene(scene, ScenePath);
         }
 
+        /// <summary>
+        /// 캐릭터·경기장 색은 코드에서 기본 재질을 복사해 만든다. 빌드는 이걸 "안 쓰는 쉐이더"로 보고 Standard를 빼서
+        /// 화면이 분홍색이 된다 (화면을 그리는 비전 학습·녹화에서만 드러남). 항상 포함 목록에 넣어 막는다.
+        /// </summary>
+        static void KeepStandardShader()
+        {
+            var shader = Shader.Find("Standard");
+            if (shader == null) { Debug.LogWarning("[TrainingBuild] Standard shader not found"); return; }
+            var gs = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.GraphicsSettings>("ProjectSettings/GraphicsSettings.asset");
+            var so = new SerializedObject(gs);
+            var list = so.FindProperty("m_AlwaysIncludedShaders");
+            for (int i = 0; i < list.arraySize; i++)
+                if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) return;
+            list.InsertArrayElementAtIndex(list.arraySize);
+            list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+            so.ApplyModifiedProperties();
+            AssetDatabase.SaveAssets();
+            Debug.Log("[TrainingBuild] Standard shader added to Always Included Shaders");
+        }
+
         [MenuItem("RagdollFight/Build Training Env")]
         public static void Build()
         {
@@ -42,6 +62,7 @@ namespace RagdollFight.EditorTools
             for (int i = 0; i < args.Length - 1; i++)
                 if (args[i] == "-buildOutput") output = args[i + 1];
 
+            KeepStandardShader();
             PlayerSettings.runInBackground = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 960;

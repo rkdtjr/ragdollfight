@@ -13,6 +13,98 @@ namespace RagdollFight
 
         Transform platform, rim;
 
+        // ── 기울어지는 바닥 ──
+        public static bool TiltEnabled;            // 기본 꺼짐
+        public static float TiltSpring = 7000f;    // 복원 스프링 (N·m/rad). 한 명이 가장자리 근처(4 m)에 서면 약 1400 N·m
+        public static float TiltMaxDeg = 20f;      // 최대 기울기
+        public static float TiltDampingRatio = 0.7f;
+        public const float PlatformMass = 200f;
+        Rigidbody platformBody;
+        ConfigurableJoint tiltJoint;
+        /// <summary>바닥 윗면의 위쪽 방향 (평평하면 Vector3.up)</summary>
+        public Vector3 PlatformUp => platform.up;
+        /// <summary>지금 기울기 (도)</summary>
+        public float TiltDeg => Vector3.Angle(platform.up, Vector3.up);
+
+        /// <summary>라운드 시작 때 호출: 설정에 따라 기울어지는 바닥을 켜고 끄고, 평평하게 되돌린다.</summary>
+        public void ResetTilt()
+        {
+            if (TiltEnabled && platformBody == null) MakeTiltable();
+            if (platformBody == null) return;
+            platformBody.isKinematic = !TiltEnabled;
+            var level = transform.rotation;
+            platform.rotation = level;
+            platformBody.rotation = level;
+            platform.localPosition = new Vector3(0f, -0.5f, 0f);
+            platformBody.position = platform.position;
+            if (!platformBody.isKinematic)
+            {
+                platformBody.linearVelocity = Vector3.zero;
+                platformBody.angularVelocity = Vector3.zero;
+            }
+            ApplyTiltSettings();
+        }
+
+        void MakeTiltable()
+        {
+            platformBody = platform.gameObject.AddComponent<Rigidbody>();
+            platformBody.mass = PlatformMass;
+            platformBody.interpolation = RigidbodyInterpolation.Interpolate;
+            var j = platform.gameObject.AddComponent<ConfigurableJoint>();
+            j.autoConfigureConnectedAnchor = false;
+            j.anchor = new Vector3(0f, 1f, 0f);                 // 원기둥 로컬 윗면 중심
+            j.connectedAnchor = transform.position;               // 월드 고정점 (경기장 중심, 윗면 높이)
+            j.xMotion = j.yMotion = j.zMotion = ConfigurableJointMotion.Locked;
+            j.angularYMotion = ConfigurableJointMotion.Locked;    // 수직축으로는 돌지 않는다
+            j.angularXMotion = j.angularZMotion = ConfigurableJointMotion.Limited;
+            j.rotationDriveMode = RotationDriveMode.Slerp;
+            j.enablePreprocessing = false;
+            tiltJoint = j;
+            ApplyTiltSettings();
+        }
+
+        void ApplyTiltSettings()
+        {
+            if (tiltJoint == null) return;
+            tiltJoint.lowAngularXLimit = new SoftJointLimit { limit = -TiltMaxDeg };
+            tiltJoint.highAngularXLimit = new SoftJointLimit { limit = TiltMaxDeg };
+            tiltJoint.angularZLimit = new SoftJointLimit { limit = TiltMaxDeg };
+            // 원판의 수평축 관성 모멘트 I = M R² / 4. 감쇠 = 비율 x 2√(k I)
+            float inertia = PlatformMass * BaseRadius * BaseRadius / 4f;
+            float damper = TiltDampingRatio * 2f * Mathf.Sqrt(TiltSpring * inertia);
+            tiltJoint.slerpDrive = new JointDrive { positionSpring = TiltSpring, positionDamper = damper, maximumForce = float.MaxValue };
+            tiltJoint.targetRotation = Quaternion.identity;
+        }
+
+        void LateUpdate()
+        {
+            // 테두리(장식)도 바닥과 같이 기울인다
+            if (platformBody != null) rim.rotation = platform.rotation;
+        }
+        Spinner spinner;
+        /// <summary>돌고 있는 회전 막대 (꺼져 있으면 null)</summary>
+        public Spinner ActiveSpinner => spinner != null && spinner.gameObject.activeSelf ? spinner : null;
+
+        /// <summary>라운드 시작 때 호출: 설정에 따라 회전 막대를 켜고 끄고 초기화한다.</summary>
+        public void ResetSpinner(Vector3 spawnAxis)
+        {
+            if (Spinner.Enabled && spinner == null) spinner = Spinner.Create(transform, BaseRadius);
+            if (spinner == null) return;
+            spinner.gameObject.SetActive(Spinner.Enabled);
+            if (Spinner.Enabled) spinner.ResetSpin(spawnAxis, Random.value < 0.5f ? 1 : -1);
+        }
+
+        RimSweeper sweeper;
+
+        /// <summary>라운드 시작 때 호출: 설정에 따라 가장자리 막대를 켜고 끄고 초기화한다.</summary>
+        public void ResetSweeper(Vector3 spawnAxis)
+        {
+            if (RimSweeper.Enabled && sweeper == null) sweeper = RimSweeper.Create(transform, BaseRadius);
+            if (sweeper == null) return;
+            sweeper.gameObject.SetActive(RimSweeper.Enabled);
+            if (RimSweeper.Enabled) sweeper.ResetSweep(spawnAxis, BaseRadius);
+        }
+
         public static Arena Create(Transform parent, float radius)
         {
             var go = new GameObject("Arena");

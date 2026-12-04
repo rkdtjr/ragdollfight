@@ -113,6 +113,34 @@ namespace RagdollFight
         }
     }
 
+    /// <summary>
+    /// 점프 돌진 봇: 돌진 봇처럼 곧장 다가가 잡고 밀되, 상대가 jumpMin~jumpMax 거리에 들어오면 점프하며 달려든다.
+    /// 점프 쿨다운(1.2초)과 스태미나 비용은 공통 규칙을 따른다. 공중에서는 버티는 힘이 약하다.
+    /// </summary>
+    public class JumpRushBotInput : IFighterInputSource
+    {
+        readonly RushBotInput rush;
+        readonly FighterController self, target;
+        public float jumpMin = 1.2f, jumpMax = 2.6f;
+
+        public JumpRushBotInput(FighterController self, FighterController target)
+        {
+            this.self = self;
+            this.target = target;
+            rush = new RushBotInput(self, target);
+        }
+
+        public FighterInput ReadInput()
+        {
+            var i = rush.ReadInput();
+            Vector3 d = target.Body[Part.Chest].position - self.Body[Part.Chest].position;
+            d.y = 0f;
+            float dist = d.magnitude;
+            i.jump = self.IsGrounded && dist > jumpMin && dist < jumpMax;
+            return i;
+        }
+    }
+
     /// <summary>아무것도 안 하는 상대 (조작감 테스트용).</summary>
     public class IdleInput : IFighterInputSource
     {
