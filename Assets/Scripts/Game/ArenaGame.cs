@@ -81,6 +81,9 @@ namespace RagdollFight
 
         static readonly Color[] FighterColors = { new Color(0.95f, 0.45f, 0.35f), new Color(0.35f, 0.6f, 0.95f) };
 
+        void OnEnable() => FighterController.OnHit += SpawnHitFx;
+        static void SpawnHitFx(Vector3 p, Vector3 d, int kind) => HitFx.Spawn(p, d, (HitFx.Kind)kind);
+
         void Awake()
         {
             Time.fixedDeltaTime = fixedTimestep;
@@ -273,6 +276,7 @@ namespace RagdollFight
 
         void OnDisable()
         {
+            FighterController.OnHit -= SpawnHitFx;
             FightCamera.MenuOpen = false;
             Time.timeScale = 1f;
         }

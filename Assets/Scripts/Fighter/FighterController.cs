@@ -134,6 +134,8 @@ namespace RagdollFight
         public float skillRegenMult = 0.5f;
         /// <summary>스킬(박치기·펀치) 사용 가능 여부 (모든 파이터 공통). 기본 꺼짐</summary>
         public static bool SkillsEnabled;
+        /// <summary>타격 이펙트용 알림 (위치, 방향, 종류: 0 펀치 1 박치기 2 기절 게이지 가득). 게임에서만 구독</summary>
+        public static System.Action<Vector3, Vector3, int> OnHit;
 
         [Header("Knockout")]
         [Tooltip("머리에 이 속도 이상으로 상대 몸이 부딪히면 기절")]
@@ -201,7 +203,11 @@ namespace RagdollFight
         public void AddStun(float amount)
         {
             Stun += amount;
-            if (Stun >= 1f) { Stun = 0f; StunKOs++; KnockOut(stunKoDuration); }
+            if (Stun >= 1f)
+            {
+                Stun = 0f; StunKOs++; KnockOut(stunKoDuration);
+                OnHit?.Invoke(Body[Part.Head].position + Vector3.up * 0.3f, Vector3.up, 2);
+            }
         }
 
         void CheckPunchHit()
@@ -219,6 +225,7 @@ namespace RagdollFight
                 PunchHits++;
                 Vector3 d = Flat(other.Body[Part.Chest].position - Body[Part.Chest].position);
                 other.Body[Part.Chest].AddForce(d * punchKnockback, ForceMode.VelocityChange);
+                OnHit?.Invoke(punchFist.worldCenterOfMass + punchDir * 0.2f, punchDir, 0);
                 other.AddStun(punchStun);
                 return;
             }
@@ -253,6 +260,7 @@ namespace RagdollFight
             headbuttTimer = 0f;
             HeadbuttHits++;
             target.KnockOut(headbuttKoDuration);
+            OnHit?.Invoke(Body[Part.Head].position + headbuttDir * 0.15f, headbuttDir, 1);
             foreach (var rb in target.Body.bodies)
                 if (rb != null) rb.AddForce(headbuttDir * headbuttKnockback + Vector3.up * 1f, ForceMode.VelocityChange);
         }

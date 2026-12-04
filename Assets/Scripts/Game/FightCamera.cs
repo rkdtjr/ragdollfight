@@ -99,6 +99,19 @@ namespace RagdollFight
                 transform.LookAt(focus + Vector3.up * 0.5f);
                 Yaw = 0f; // 관전 시점은 화면 위쪽 = +Z
             }
+            if (shakeTime > 0f)
+            {
+                shakeTime -= Time.deltaTime;
+                transform.position += Random.insideUnitSphere * (shakeAmp * Mathf.Clamp01(shakeTime / shakeDur));
+            }
+        }
+
+        static float shakeTime, shakeDur = 0.2f, shakeAmp;
+        /// <summary>화면 흔들기 (강한 타격 이펙트)</summary>
+        public static void Shake(float duration, float amplitude)
+        {
+            shakeTime = shakeDur = duration;
+            shakeAmp = amplitude;
         }
     }
 }
