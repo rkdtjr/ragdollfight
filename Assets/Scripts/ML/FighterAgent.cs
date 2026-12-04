@@ -59,6 +59,12 @@ namespace RagdollFight
             return new Vector3(2f * d.x * d.z, d.x * d.x - d.z * d.z, angularVelocity);
         }
         public static readonly int[] ActionBranches = { 9, 2, 2, 2, 2, 3 };
+        /// <summary>스킬 모델: 위 + 박치기 2</summary>
+        public static readonly int[] SkillActionBranches = { 9, 2, 2, 2, 2, 3, 2 };
+        /// <summary>학습할 때 스킬 행동을 넣을지 (-skills 1). 모델 추론은 파일 이름에 "Skill"이 있으면 스킬 모델</summary>
+        public static bool TrainWithSkills;
+        public static bool ModelUsesSkills(Unity.InferenceEngine.ModelAsset m) => m.name.Contains("Skill");
+        public bool UsesSkills { get; private set; }
 
         [Header("Shaping rewards (보상 B)")]
         [Tooltip("초당 시간 벌점. 0.01 = 판단(0.05초)당 0.0005, 30초 경기 끝까지 가면 -0.3")]
@@ -119,7 +125,8 @@ namespace RagdollFight
                 cs.ObservationStacks = 2;
                 cs.CompressionType = Unity.MLAgents.Sensors.SensorCompressionType.None;
             }
-            bp.BrainParameters.ActionSpec = ActionSpec.MakeDiscrete(ActionBranches);
+            bool skills = model != null ? ModelUsesSkills(model) : TrainWithSkills;
+            bp.BrainParameters.ActionSpec = ActionSpec.MakeDiscrete(skills ? SkillActionBranches : ActionBranches);
             bp.TeamId = teamId; // 셀프 플레이: 0과 1이 서로 다른 팀
             if (model != null)
             {
@@ -128,6 +135,7 @@ namespace RagdollFight
             }
             var agent = go.AddComponent<FighterAgent>();
             agent.Env = env;
+            agent.UsesSkills = skills;
             agent.SeesSpinner = sees;
             agent.UsesVision = vision;
             agent.visionCamera = visionCam;
@@ -268,6 +276,7 @@ namespace RagdollFight
                 i.aim = new Vector2(fw.x, fw.z);
             }
             i.armPitch = a[5] - 1f;
+            if (UsesSkills) i.headbutt = a[6] == 1;
             current = i;
 
             // --- 보상 B (작은 shaping) ---

@@ -230,6 +230,19 @@ namespace RagdollFight
             joints[(int)child] = j;
         }
 
+        /// <summary>몸무게를 배율만큼 바꾸고, 관절 힘도 같은 배율로 키워 움직이는 비율은 유지한다.</summary>
+        public void ScaleMass(float m)
+        {
+            TotalMass = 0f;
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                if (bodies[i] == null) continue;
+                bodies[i].mass *= m;
+                TotalMass += bodies[i].mass;
+                baseDrive[i] *= m;
+            }
+        }
+
         /// <summary>
         /// 관절 목표 자세를 정한다. offset은 "서 있는 기본 자세에서 부모 기준으로 얼마나 돌릴지" (부위 로컬 축 기준).
         /// 예: 팔을 앞으로 90도 = Quaternion.Euler(-90, 0, 0).  strength는 관절 힘 배율 (0이면 완전히 흐물).

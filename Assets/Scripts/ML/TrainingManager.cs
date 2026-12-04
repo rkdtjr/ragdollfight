@@ -80,6 +80,13 @@ namespace RagdollFight
                 if (args[i] == "-rules" && System.Enum.TryParse(args[i + 1], true, out RuleSet rs)) FighterController.Rules = rs;
                 if (args[i] == "-selfplay" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float sp)) SelfPlayRatio = sp;
                 if (args[i] == "-opponentModel") opponentModelName = args[i + 1];
+                if (args[i] == "-botReaction" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpr)) BotPhysique.Reaction = bpr;
+                if (args[i] == "-botSpeed" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bps)) BotPhysique.InputSpeed = bps;
+                if (args[i] == "-botMoveSpeed" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpm)) BotPhysique.MoveSpeedMult = bpm;
+                if (args[i] == "-botMass" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpk)) BotPhysique.MassMult = bpk;
+                if (args[i] == "-botStrength" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpst)) BotPhysique.StrengthMult = bpst;
+                if (args[i] == "-skills") FighterAgent.TrainWithSkills = FighterController.SkillsEnabled = args[i + 1] != "0";
+                if (args[i] == "-botSkills") BotPhysique.Headbutt = args[i + 1] != "0";
                 if (args[i] == "-jumpRushWeight" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float jw))
                 {
                     // 점프 돌진 봇을 학습 상대에 비율 jw로 섞는다 (나머지 봇은 원래 비율대로 줄인다)
@@ -89,7 +96,7 @@ namespace RagdollFight
                 if (args[i] == "-bot" && System.Enum.TryParse(args[i + 1], true, out TrainingArena.Bot b)) TrainingArena.ForcedBot = b;
             }
 
-            Debug.Log($"[Reward] shaping={(Shaping ? "B" : "A")} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} spinner={(Spinner.Enabled ? Spinner.Speed : 0f)} rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)} tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)} spinnerObs={FighterAgent.TrainWithSpinnerObs} vision={FighterAgent.TrainWithVision} rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled} botWeights={string.Join("/", TrainingArena.BotWeights)}");
+            Debug.Log($"[Reward] shaping={(Shaping ? "B" : "A")} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} spinner={(Spinner.Enabled ? Spinner.Speed : 0f)} rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)} tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)} spinnerObs={FighterAgent.TrainWithSpinnerObs} vision={FighterAgent.TrainWithVision} rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled} botWeights={string.Join("/", TrainingArena.BotWeights)} bot[{BotPhysique.Describe()}]");
             int selfPlayArenas = evalGames > 0 ? 0 : Mathf.RoundToInt(arenaCount * SelfPlayRatio);
             Unity.InferenceEngine.ModelAsset model = null;
             if (evalGames > 0)
@@ -98,13 +105,20 @@ namespace RagdollFight
                 if (opponentModelName != null)
                     TrainingArena.OpponentModel = Resources.Load<Unity.InferenceEngine.ModelAsset>(opponentModelName);
                 string vs = opponentModelName != null ? $"AI {opponentModelName}" : (TrainingArena.ForcedBot?.ToString() ?? "mix");
-                Debug.Log($"[Eval] {evalGames} games, {modelName} vs {vs}, spinner={(Spinner.Enabled ? Spinner.Speed : 0f)}, rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)}, tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)}, rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled}");
+                Debug.Log($"[Eval] {evalGames} games, {modelName} vs {vs}, spinner={(Spinner.Enabled ? Spinner.Speed : 0f)}, rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)}, tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)}, rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled} bot[{BotPhysique.Describe()}]");
                 if (model == null || (opponentModelName != null && TrainingArena.OpponentModel == null))
                 {
                     Debug.LogError("[Eval] model not found in Resources");
                     Application.Quit(1);
                     return;
                 }
+            }
+            else if (opponentModelName != null)
+            {
+                // 공략 AI 학습: 상대(P2)는 고정된 모델이 조종하고, 학습하는 AI(P1)는 그 모델만 상대한다
+                TrainingArena.OpponentModel = Resources.Load<Unity.InferenceEngine.ModelAsset>(opponentModelName);
+                Debug.Log($"[Exploit] training against fixed model {opponentModelName} (found={TrainingArena.OpponentModel != null})");
+                if (TrainingArena.OpponentModel == null) { Application.Quit(1); return; }
             }
 
             int cols = Mathf.CeilToInt(Mathf.Sqrt(arenaCount));

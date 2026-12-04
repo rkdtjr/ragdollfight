@@ -57,6 +57,7 @@ namespace RagdollFight
                 Fighters[i] = fc;
             }
 
+            if (OpponentModel == null && !selfPlay) BotPhysique.ApplyBody(Fighters[1]);
             ResetRound();
             Agent = FighterAgent.Create(transform, this, Fighters[0], Fighters[1], model);
             if (OpponentModel != null)
@@ -167,8 +168,15 @@ namespace RagdollFight
                 return;
             }
             stats.Add("Match/Win", result > 0 ? 1f : 0f);
-            stats.Add($"Match/Win_vs_{CurrentBot}", result > 0 ? 1f : 0f);
-            stats.Add($"Match/MutualFall_vs_{CurrentBot}", mutual ? 1f : 0f);
+            string vsName = OpponentModel != null ? "Target" : CurrentBot.ToString();
+            stats.Add($"Match/Win_vs_{vsName}", result > 0 ? 1f : 0f);
+            stats.Add($"Match/MutualFall_vs_{vsName}", mutual ? 1f : 0f);
+            if (FighterController.SkillsEnabled)
+            {
+                stats.Add("Skill/Headbutts", Fighters[0].HeadbuttCount);
+                stats.Add("Skill/HeadbuttHits", Fighters[0].HeadbuttHits);
+                stats.Add("Skill/OpponentHeadbuttHits", Fighters[1].HeadbuttHits);
+            }
             stats.Add("Match/Loss", result < 0 ? 1f : 0f);
             stats.Add("Match/RingOutWin", ringOutWin ? 1f : 0f);
             stats.Add("Match/MutualFall", mutual ? 1f : 0f);

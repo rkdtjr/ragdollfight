@@ -3,6 +3,34 @@ using UnityEngine;
 namespace RagdollFight
 {
     /// <summary>
+    /// 봇 피지컬: 반응 속도(판단 간격), 이동 입력 크기, 캐릭터 이동 속도·몸무게·팔 힘 배율. 봇에게만 적용한다.
+    /// </summary>
+    public static class BotPhysique
+    {
+        public static float Reaction = -1f;     // 판단 간격 (초). 음수면 봇 기본값
+        public static float InputSpeed = -1f;   // 이동 입력 크기 (최대 1). 음수면 봇 기본값
+        public static float MoveSpeedMult = 1f; // 캐릭터 최고 이동 속도 배율
+        public static float MassMult = 1f;      // 몸무게 배율 (관절 힘도 같은 배율 → 움직임 비율은 유지)
+        public static float StrengthMult = 1f;  // 팔 힘 배율 (잡기·들기)
+        public static bool Headbutt;            // 봇도 박치기 사용 (가까이 있고 잡고 있지 않을 때)
+        public static bool WantsHeadbutt(FighterController self, FighterController target, float dist) =>
+            Headbutt && dist < 1.0f && self.LeftHand.GrabbedFighter != target && self.RightHand.GrabbedFighter != target;
+        public static bool IsDefault => Reaction < 0f && InputSpeed < 0f && MoveSpeedMult == 1f && MassMult == 1f && StrengthMult == 1f;
+        public static int Steps(int defaultSteps) => Reaction > 0f ? Mathf.Max(1, Mathf.RoundToInt(Reaction / 0.01f)) : defaultSteps;
+        public static float Speed(float defaultSpeed) => InputSpeed > 0f ? Mathf.Min(1f, InputSpeed) : defaultSpeed;
+        public static string Describe() => $"reaction={(Reaction > 0f ? Reaction.ToString("0.###") : "default")} input={(InputSpeed > 0f ? InputSpeed.ToString("0.##") : "default")} move×{MoveSpeedMult} mass×{MassMult} strength×{StrengthMult}";
+
+        /// <summary>봇 파이터의 몸에 배율을 적용한다 (경기장을 만들 때 한 번).</summary>
+        public static void ApplyBody(FighterController f)
+        {
+            if (MassMult != 1f) f.Body.ScaleMass(MassMult);
+            f.moveSpeed *= MoveSpeedMult;
+            f.armReachStrength *= StrengthMult;
+            f.gripArmStrength *= StrengthMult;
+        }
+    }
+
+    /// <summary>
     /// 무작위 봇: 0.3~0.8초마다 아무 행동이나 고른다. (학습 상대 다양화용)
     /// </summary>
     public class RandomBotInput : IFighterInputSource
@@ -53,6 +81,8 @@ namespace RagdollFight
             this.self = self;
             this.target = target;
             this.ctx = ctx;
+            thinkEverySteps = BotPhysique.Steps(thinkEverySteps);
+            speedScale = BotPhysique.Speed(speedScale);
         }
 
         public FighterInput ReadInput()
@@ -97,6 +127,7 @@ namespace RagdollFight
                 i.aim = new Vector2(toThem.x, toThem.z);
                 bool close = toThem.magnitude < grabDistance;
                 i.grabLeft = i.grabRight = close;
+                i.headbutt = BotPhysique.WantsHeadbutt(self, target, toThem.magnitude);
             }
             decision = i;
             return i;

@@ -34,6 +34,7 @@ namespace RagdollFight
                 i.grabLeft = Input.GetMouseButton(0);
                 i.grabRight = Input.GetMouseButton(1);
                 i.jump = Input.GetKey(KeyCode.Space);
+                i.headbutt = Input.GetKey(KeyCode.F);
             }
             else
             {
@@ -42,6 +43,7 @@ namespace RagdollFight
                 i.grabLeft = Input.GetKey(KeyCode.Comma);
                 i.grabRight = Input.GetKey(KeyCode.Period);
                 i.jump = Input.GetKey(KeyCode.RightShift);
+                i.headbutt = Input.GetKey(KeyCode.Slash);
             }
             // AI와 같은 9방향 해상도로 맞춘 뒤, 카메라 기준 방향을 월드 방향으로 바꾼다.
             Vector2 local = FighterInput.MoveFromIndex(FighterInput.IndexFromMove(new Vector2(x, y)));
@@ -88,6 +90,8 @@ namespace RagdollFight
         {
             this.self = self;
             this.target = target;
+            thinkEverySteps = BotPhysique.Steps(thinkEverySteps);
+            speedScale = BotPhysique.Speed(speedScale);
         }
 
         public FighterInput ReadInput()
@@ -108,6 +112,7 @@ namespace RagdollFight
             bool close = GrabEnabled && d.magnitude < grabDistance;
             i.grabLeft = close;
             i.grabRight = close;
+            i.headbutt = BotPhysique.WantsHeadbutt(self, target, d.magnitude);
             decision = i;
             return i;
         }

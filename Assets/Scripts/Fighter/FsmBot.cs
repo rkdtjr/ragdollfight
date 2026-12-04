@@ -34,6 +34,8 @@ namespace RagdollFight
             this.self = self;
             this.target = target;
             this.ctx = ctx;
+            if (BotPhysique.Reaction > 0f) thinkInterval = BotPhysique.Reaction;
+            speedScale = BotPhysique.Speed(speedScale);
         }
 
         public FighterInput ReadInput()

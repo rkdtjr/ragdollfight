@@ -93,6 +93,24 @@ namespace RagdollFight
         [Tooltip("악력이 바닥난 뒤 이만큼 회복해야 다시 잡을 수 있다")]
         public float gripRecoverThreshold = 0.35f;
 
+        [Header("Skill: 박치기 (SkillsEnabled일 때)")]
+        [Tooltip("머리에 주는 앞쪽 속도 (m/s). 가슴에는 절반")]
+        public float headbuttSpeed = 4f;
+        [Tooltip("박치기 때 몸 전체에 주는 앞쪽 속도 (m/s)")]
+        public float headbuttLunge = 3.5f;
+        [Tooltip("박치기 처음 0.2초 동안 머리에 계속 주는 앞쪽 가속도 (m/s²). 가슴은 0.6배")]
+        public float headbuttPush = 60f;
+        public float headbuttCooldown = 1.5f;
+        [Tooltip("이 시간 안에 머리가 상대 몸에 부딪히면 상대가 기절한다")]
+        public float headbuttActiveTime = 0.35f;
+        [Tooltip("머리가 이 상대 속도 이상으로 부딪혀야 기절")]
+        public float headbuttHitSpeed = 2.5f;
+        public float headbuttKoDuration = 1.0f;
+        [Tooltip("스태미나 O 규칙에서 박치기 1번에 드는 스태미나")]
+        public float headbuttStaminaCost = 0.2f;
+        /// <summary>스킬(박치기) 사용 가능 여부 (모든 파이터 공통). 기본 꺼짐</summary>
+        public static bool SkillsEnabled;
+
         [Header("Knockout")]
         [Tooltip("머리에 이 속도 이상으로 상대 몸이 부딪히면 기절")]
         public float koImpactSpeed = 7f;
@@ -140,6 +158,38 @@ namespace RagdollFight
         Vector3 climbDir;
         float walkPhase;
         float jumpTimer;
+        float headbuttTimer, headbuttCooldownTimer;
+        Vector3 headbuttDir;
+        /// <summary>박치기 판정 시간 중인지</summary>
+        public bool IsHeadbutting => headbuttTimer > 0f;
+        /// <summary>박치기 횟수 / 박치기로 상대를 기절시킨 횟수 (통계용, 라운드마다 0)</summary>
+        public int HeadbuttCount { get; private set; }
+        public int HeadbuttHits { get; private set; }
+
+        /// <summary>박치기가 상대 몸에 맞았을 때 (HeadImpact가 부른다). 한 번 맞히면 판정이 끝난다.</summary>
+        static readonly Collider[] hbHits = new Collider[16];
+        /// <summary>박치기 판정: 머리 주변(반지름 0.3m)에 상대 몸이 있고 머리가 충분히 빠르면 맞은 것으로 본다.
+        /// (이미 몸이 닿아 있으면 충돌 시작 이벤트가 안 나서, 겹침 검사로 판정한다)</summary>
+        void CheckHeadbuttHit()
+        {
+            var head = Body[Part.Head];
+            if (head.linearVelocity.magnitude < headbuttHitSpeed) return;
+            int n = Physics.OverlapSphereNonAlloc(head.position, 0.3f, hbHits, ~0, QueryTriggerInteraction.Ignore);
+            for (int k = 0; k < n; k++)
+            {
+                var rb = hbHits[k].attachedRigidbody;
+                if (rb == null || Owns(rb)) continue;
+                var other = rb.GetComponentInParent<FighterController>();
+                if (other != null && other != this) { OnHeadbuttHit(other); return; }
+            }
+        }
+
+        public void OnHeadbuttHit(FighterController target)
+        {
+            headbuttTimer = 0f;
+            HeadbuttHits++;
+            target.KnockOut(headbuttKoDuration);
+        }
         float koTimer;
         const int GroundMask = ~((1 << Ragdoll.FighterLayer) | (1 << Spinner.Layer));
 
@@ -298,6 +348,33 @@ namespace RagdollFight
                 }
             }
 
+            // ── 스킬: 박치기 ── 머리·가슴을 바라보는 방향으로 튕긴다. 머리가 상대 몸에 세게 닿으면 상대 기절 (HeadImpact)
+            if (headbuttTimer > 0f) headbuttTimer -= dt;
+            if (headbuttCooldownTimer > 0f) headbuttCooldownTimer -= dt;
+            if (SkillsEnabled && input.headbutt && headbuttCooldownTimer <= 0f && c > 0.8f && !IsLifted
+                && (PhysicsOnly || Stamina >= headbuttStaminaCost))
+            {
+                Vector3 dir = Flat(facing);
+                // 몸 전체가 앞으로 튀어나가고(돌진), 머리는 더 빠르게 내민다
+                foreach (var rb in Body.bodies) if (rb != null) rb.AddForce(dir * headbuttLunge, ForceMode.VelocityChange);
+                head.AddForce(dir * headbuttSpeed + Vector3.up * 0.5f, ForceMode.VelocityChange);
+                headbuttTimer = headbuttActiveTime;
+                headbuttDir = dir;
+                headbuttCooldownTimer = headbuttCooldown;
+                HeadbuttCount++;
+                if (!PhysicsOnly) Stamina = Mathf.Clamp01(Stamina - headbuttStaminaCost);
+            }
+            if (headbuttTimer > 0f)
+            {
+                // 처음 0.2초 동안 머리와 가슴을 계속 앞으로 민다 (균형 제어가 몸을 제자리로 당기는 것을 이기도록)
+                if (headbuttTimer > headbuttActiveTime - 0.2f)
+                {
+                    head.AddForce(headbuttDir * headbuttPush, ForceMode.Acceleration);
+                    chest.AddForce(headbuttDir * (headbuttPush * 0.6f), ForceMode.Acceleration);
+                }
+                CheckHeadbuttHit();
+            }
+
             // ── 점프 ──
             jumpTimer -= dt;
             if (input.jump && jumpTimer <= 0f && c > 0.8f && !IsLifted)
@@ -451,6 +528,8 @@ namespace RagdollFight
             IsHanging = false;
             koTimer = 0f;
             jumpTimer = 0f;
+            headbuttTimer = headbuttCooldownTimer = 0f;
+            HeadbuttCount = HeadbuttHits = 0;
             walkPhase = 0f;
         }
     }

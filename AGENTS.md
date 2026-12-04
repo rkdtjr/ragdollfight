@@ -55,6 +55,8 @@ uv run python summary.py myrun          # 학습 곡선 표
 | `x2_{A,B}_{stamina,physics}.yaml` | **본 실험 2×2**: 보상 A/B × 스태미나 O/X, 300만 스텝 (`--seed 1~3`) |
 | `x2sp_*.yaml` | 셀프 플레이 (경기장 절반 AI vs AI), 2×2 시드 1 모델에서 이어서 |
 | `control_more_B_stamina.yaml` / `pilot_jumprush_B_stamina.yaml` | 점프 돌진 봇 실험: 대조군 / 실험군(점프 돌진 봇 25%), 100만 스텝 |
+| `exploit_B_stamina.yaml` | 공략 AI: 보상 B · 스태미나 O 시드 1 모델(빌드 Resources의 `AI_Target`)만 상대로 100만 스텝 (`--initialize-from=x2_B_stamina_s1`) |
+| `skill_B_stamina.yaml` | 스킬(박치기) 켬, 행동 7가지, 봇도 박치기 |
 | `bar_blind.yaml` / `bar_see.yaml` | 가운데 회전 막대 환경, 막대 관측 없음 / 있음 |
 | `vision_B.yaml`, `vision_B_1M.yaml` | 번외: 화면 입력 (64×64 × 2장 + 몸 감각 17) |
 | `reward_A_mf.yaml`, `reward_B_mf.yaml`, `selfplay.yaml`, `reward_B_physics*.yaml`, `selfplay_physics.yaml`, `mix.yaml`, `pilot.yaml` | **이전 코드 버전** 실험. 2×2와 직접 비교하지 말 것 |
@@ -92,6 +94,9 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 | `-model` · `-opponentModel` · `-selfplay R` | 평가 모델 · AI vs AI · 셀프 플레이 경기장 비율 |
 | `-spinner 1` · `-rim 1` · `-tilt 1` | 가운데 회전 막대 · 가장자리 막대 · 기울어지는 바닥 (`-spinnerSpeed`, `-rimPeriod`, `-tiltSpring`) |
 | `-spinnerObs 1` · `-vision 1` | 막대 관측 3개 추가(43) · 화면 입력 모드 |
+| `-botReaction S` · `-botSpeed X` · `-botMoveSpeed X` · `-botMass X` · `-botStrength X` | 봇 피지컬: 판단 간격(초) · 이동 입력 크기 · 이동 속도·몸무게·팔 힘 배율 (봇에게만) |
+| `-skills 1` · `-botSkills 1` | 박치기 켬 (학습 모델은 행동 7가지) · 봇도 박치기 |
+| `-opponentModel M` (학습 중) | 공략 AI 학습: 상대를 고정 모델 M으로 (평가가 아닐 때) |
 | `-recordDir DIR -recordFrames N` | 경기 화면을 PNG로 저장 (`-arenas 1`, 그래픽 필요) |
 
 ## 6. 코드 지도
@@ -106,6 +111,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 - **관측 40개** 순서는 `FighterAgent.CollectObservations` 참고. `statseval.py`가 인덱스를 직접 쓴다 (예: 15/17 = 내 손이 상대를 잡음, 36 = 상대가 들림, 37 = 상대가 나를 잡음). 관측을 바꾸면 이 스크립트도 고칠 것.
 - **모델 이름 규칙**: `AI_Bar*` = 막대 관측 43개, `AI_Vis*` = 화면 입력. 게임과 평가가 이름으로 입력 크기를 정한다.
 - **행동** MultiDiscrete `[9, 2, 2, 2, 2, 3]` = 이동, 왼손, 오른손, 점프, 몸 방향, 팔 높이. 행동을 바꾸면 기존 모델은 모두 못 쓴다.
+- **스킬 모델**: 행동 `[9, 2, 2, 2, 2, 3, 2]` (마지막 = 박치기). 모델 이름에 `Skill`이 있으면 스킬 모델로 읽는다. 박치기: 몸 전체가 앞으로 튀어나가고, 0.35초 안에 머리가 상대 몸에 닿으면 상대가 1초 기절(잡은 손이 풀림). 쿨다운 1.5초, 스태미나 0.2. 테스트 `SkillTest.Run`.
 
 ## 7. 결과 파일 (`ml/results/`)
 

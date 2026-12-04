@@ -26,6 +26,8 @@ namespace RagdollFight
         public RuleSet rules = RuleSet.Physics;
         [Tooltip("회전 막대 장애물. 게임 중 설정 창에서 바꿀 수 있다.")]
         public bool spinner = false;
+        [Tooltip("스킬(박치기, F 키). 게임 중 설정 창에서 바꿀 수 있다.")]
+        public bool skills = false;
 
         [Header("Physics")]
         public float fixedTimestep = 0.01f;
@@ -84,6 +86,7 @@ namespace RagdollFight
             Time.fixedDeltaTime = fixedTimestep;
             FighterController.Rules = rules;
             Spinner.Enabled = spinner;
+            FighterController.SkillsEnabled = skills;
             Physics.defaultSolverIterations = 12;
             Physics.defaultSolverVelocityIterations = 4;
 
@@ -296,6 +299,12 @@ namespace RagdollFight
                 ? "악력 무한. 들기·기어오르기는 팔 힘으로 (매달려서 마우스 아래 = 턱걸이). 세게 잡아채이면 손이 빠짐."
                 : "잡고 있으면 악력이 닳아 손이 풀림. 들기 보조, Space로 기어오르기. 기존 AI 모델들은 이 규칙으로 학습됨.", note);
             if (r != (int)FighterController.Rules) { FighterController.Rules = (RuleSet)r; StartRound(); }
+
+            GUILayout.Space(10);
+            GUILayout.Label("스킬", head);
+            int skCur = FighterController.SkillsEnabled ? 1 : 0;
+            int sk = GUILayout.Toolbar(skCur, new[] { "없음", "박치기 (F 키, 2P는 /)" }, btn, GUILayout.Height(30));
+            if (sk != skCur) { FighterController.SkillsEnabled = sk == 1; StartRound(); }
 
             GUILayout.Space(10);
             GUILayout.Label("장애물", head);
