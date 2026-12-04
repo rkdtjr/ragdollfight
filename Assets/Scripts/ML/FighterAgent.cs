@@ -22,6 +22,8 @@ namespace RagdollFight
         public const int ObservationSize = 40;
         /// <summary>회전 막대 관측 (sin 2θ, cos 2θ, 각속도)</summary>
         public const int SpinnerObservationSize = 3;
+        /// <summary>스킬 모델 관측: 내 기절 게이지, 상대 기절 게이지, 상대 박치기 준비·돌진 중, 내 박치기 준비됨, 내 펀치 준비됨</summary>
+        public const int SkillObservationSize = 5;
         /// <summary>학습할 때 막대를 관측에 넣을지 (-spinnerObs 1). 모델 추론은 파일 이름으로 정한다.</summary>
         public static bool TrainWithSpinnerObs;
         /// <summary>이름이 AI_Bar로 시작하는 모델은 막대까지 보는 43차원 모델이다.</summary>
@@ -66,6 +68,14 @@ namespace RagdollFight
         public static bool ModelUsesSkills(Unity.InferenceEngine.ModelAsset m) => m.name.Contains("Skill");
         public bool UsesSkills { get; private set; }
 
+        [Header("Skill rewards (보상 B + 스킬 모드). 사건마다 1번")]
+        public float headbuttHitReward = 0.1f;
+        public float punchHitReward = 0.03f;
+        public float stunKoReward = 0.15f;
+        [Tooltip("기절한 상대를 링아웃시키면 추가 (판 끝에 1번)")]
+        public float stunnedRingOutReward = 0.2f;
+        int prevHbDealt, prevHbTaken, prevPunchDealt, prevPunchTaken, prevKoDealt, prevKoTaken;
+
         [Header("Shaping rewards (보상 B)")]
         [Tooltip("초당 시간 벌점. 0.01 = 판단(0.05초)당 0.0005, 30초 경기 끝까지 가면 -0.3")]
         public float timePenaltyPerSecond = 0.01f;
@@ -107,7 +117,8 @@ namespace RagdollFight
             bp.BehaviorName = "Fighter";
             bool sees = model != null ? ModelSeesSpinner(model) : TrainWithSpinnerObs;
             bool vision = model != null ? ModelUsesVision(model) : TrainWithVision;
-            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0);
+            bool skillObs = model != null ? ModelUsesSkills(model) : TrainWithSkills;
+            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0) + (skillObs ? SkillObservationSize : 0);
             Camera visionCam = null;
             if (vision)
             {
@@ -155,6 +166,7 @@ namespace RagdollFight
             UpdateFrame();
             prevDistance = Distance();
             prevOppEdge = Env.EdgeDistance(Opponent);
+            ResetSkillCounters();
             grabbedThisEpisode = false;
             wasInDanger = safeReturnGiven = false;
         }
@@ -250,7 +262,26 @@ namespace RagdollFight
                 var sp = Env.Spinner;
                 s.AddObservation(sp != null ? SpinnerObs(frame, sp.Angle, sp.AngularVelocity) : Vector3.zero);
             }
+
+            // --- 스킬 (5, 스킬 모델만) ---
+            if (UsesSkills)
+            {
+                s.AddObservation(Self.Stun);
+                s.AddObservation(Opponent.Stun);
+                s.AddObservation(Opponent.IsWindingUp || Opponent.IsHeadbutting ? 1f : 0f);
+                s.AddObservation(Self.HeadbuttReady ? 1f : 0f);
+                s.AddObservation(Self.PunchReady ? 1f : 0f);
+            }
         }
+
+        void ResetSkillCounters()
+        {
+            prevHbDealt = Self.HeadbuttHits; prevHbTaken = Opponent.HeadbuttHits;
+            prevPunchDealt = Self.PunchHits; prevPunchTaken = Opponent.PunchHits;
+            prevKoDealt = Opponent.StunKOs; prevKoTaken = Self.StunKOs;
+        }
+
+        static int Delta(int now, ref int prev) { int d = Mathf.Max(0, now - prev); prev = now; return d; }
 
         static void AddHand(VectorSensor s, HandGrabber h)
         {
@@ -284,6 +315,14 @@ namespace RagdollFight
             // 물리 스텝마다 불린다. 그래서 시간 벌점은 경과 시간(dt)에 비례하게 준다.
             // 거리 변화 보상은 직전 호출과의 차이라서 호출 횟수와 무관하다.
             AddReward(-timePenaltyPerSecond * Time.fixedDeltaTime);
+
+            // 스킬 사건 보상 (맞히면 +, 맞으면 −, 사건마다 1번). 보상 A에서는 0
+            if (UsesSkills)
+            {
+                AddReward(headbuttHitReward * (Delta(Self.HeadbuttHits, ref prevHbDealt) - Delta(Opponent.HeadbuttHits, ref prevHbTaken)));
+                AddReward(punchHitReward * (Delta(Self.PunchHits, ref prevPunchDealt) - Delta(Opponent.PunchHits, ref prevPunchTaken)));
+                AddReward(stunKoReward * (Delta(Opponent.StunKOs, ref prevKoDealt) - Delta(Self.StunKOs, ref prevKoTaken)));
+            }
 
             float dist = Distance();
             if (dist > 0.8f) AddReward(approachReward * Mathf.Clamp(prevDistance - dist, -0.5f, 0.5f));

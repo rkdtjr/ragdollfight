@@ -187,6 +187,8 @@ namespace RagdollFight
         float headbuttTimer, headbuttCooldownTimer, headbuttWindupTimer;
         /// <summary>박치기 준비 자세 중인지</summary>
         public bool IsWindingUp => headbuttWindupTimer > 0f;
+        public bool HeadbuttReady => headbuttCooldownTimer <= 0f;
+        public bool PunchReady => punchCooldownTimer <= 0f;
         float punchTimer, punchCooldownTimer;
         bool punchRight;
         Vector3 punchDir;
