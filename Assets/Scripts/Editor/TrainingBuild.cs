@@ -52,6 +52,39 @@ namespace RagdollFight.EditorTools
         }
 
         [MenuItem("RagdollFight/Build Training Env")]
+        /// <summary>
+        /// 사람이 하는 게임(Assets/Scenes/Arena.unity)을 윈도우 실행 파일로 빌드한다. 유니티 없는 PC에서도 실행된다.
+        /// -buildOutput으로 경로 지정 (기본: %LOCALAPPDATA%/ragdollfight/game/ragdoll.exe)
+        /// </summary>
+        public static void BuildGame()
+        {
+            string output = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
+                                         "ragdollfight", "game", "ragdoll.exe");
+            var args = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+                if (args[i] == "-buildOutput") output = args[i + 1];
+
+            KeepStandardShader();
+            PlayerSettings.productName = "ragdoll";
+            PlayerSettings.runInBackground = true;
+            PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+            PlayerSettings.defaultScreenWidth = 1280;
+            PlayerSettings.defaultScreenHeight = 720;
+            PlayerSettings.resizableWindow = true;
+            PlayerSettings.usePlayerLog = true;
+
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { "Assets/Scenes/Arena.unity" },
+                locationPathName = output,
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.None,
+            });
+            Debug.Log($"[GameBuild] {report.summary.result} -> {output} ({report.summary.totalErrors} errors)");
+            if (Application.isBatchMode)
+                EditorApplication.Exit(report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded ? 0 : 1);
+        }
+
         public static void Build()
         {
             CreateTrainingScene();
