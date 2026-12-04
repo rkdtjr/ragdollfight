@@ -50,6 +50,37 @@ namespace RagdollFight.EditorTools
                 FighterController.SkillsEnabled = s0;
                 FighterController.Rules = rules0;
             }
+            FighterController.SkillsEnabled = true;
+            FighterController.Rules = RuleSet.Stamina;
+            var prevSim = Physics.simulationMode;
+            Physics.simulationMode = SimulationMode.Script;
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                floor.transform.localScale = new Vector3(40f, 1f, 40f);
+                floor.transform.position = new Vector3(0f, -0.5f, 0f);
+                var a = Make(new Vector3(-0.4f, 0.05f, 0f), 90f);
+                var b = Make(new Vector3(0.4f, 0.05f, 0f), -90f);
+                var ia = (In)a.InputSource;
+                ((In)b.InputSource).v = new FighterInput { aim = new Vector2(-1f, 0f) };
+                ia.v = new FighterInput { aim = new Vector2(1f, 0f) };
+                for (int s = 0; s < 100; s++) { a.Step(0.01f); b.Step(0.01f); Physics.Simulate(0.01f); }
+                ia.v = new FighterInput { aim = new Vector2(1f, 0f), punch = true };
+                bool ko = false; float maxStun = 0f, fistMin = 99f, fistV = 0f;
+                for (int s = 0; s < 250; s++)
+                {
+                    a.Step(0.01f); b.Step(0.01f); Physics.Simulate(0.01f);
+                    ko |= b.IsKnockedOut; maxStun = Mathf.Max(maxStun, b.Stun);
+                    fistMin = Mathf.Min(fistMin, Vector3.Distance(a.Body[Part.LowerArmR].worldCenterOfMass, b.Body[Part.Chest].position));
+                    fistV = Mathf.Max(fistV, a.LastPunchMaxSpeed);
+                }
+                bool pass = a.PunchCount >= 3 && a.PunchHits >= 1 && (ko || a.PunchHits < 3) && (a.PunchHits < 3 || b.StunKOs >= 1);
+                ok &= pass && a.PunchHits >= 3 && ko;
+                Debug.Log($"[Skill] punch: punches={a.PunchCount} hits={a.PunchHits} maxStun={maxStun:F2} stunKO={b.StunKOs} opponentKO={ko} stamina={a.Stamina:F2} fistMinDist={fistMin:F2} fistMaxSpeed={fistV:F1} {(pass && a.PunchHits >= 3 && ko ? "PASS" : "FAIL")}");
+            }
+            Physics.simulationMode = prevSim;
+            FighterController.SkillsEnabled = s0;
+            FighterController.Rules = rules0;
             Debug.Log(ok ? "[Skill] ALL PASSED" : "[Skill] SOME CHECKS FAILED");
             if (Application.isBatchMode) EditorApplication.Exit(ok ? 0 : 1);
         }

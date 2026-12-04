@@ -13,6 +13,8 @@ namespace RagdollFight
         public static float MassMult = 1f;      // 몸무게 배율 (관절 힘도 같은 배율 → 움직임 비율은 유지)
         public static float StrengthMult = 1f;  // 팔 힘 배율 (잡기·들기)
         public static bool Headbutt;            // 봇도 박치기 사용 (가까이 있고 잡고 있지 않을 때)
+        public static bool WantsPunch(FighterController self, FighterController target, float dist) =>
+            Headbutt && dist < 1.2f && Random.value < 0.3f;
         public static bool WantsHeadbutt(FighterController self, FighterController target, float dist) =>
             Headbutt && dist < 1.0f && self.LeftHand.GrabbedFighter != target && self.RightHand.GrabbedFighter != target;
         public static bool IsDefault => Reaction < 0f && InputSpeed < 0f && MoveSpeedMult == 1f && MassMult == 1f && StrengthMult == 1f;
@@ -128,6 +130,7 @@ namespace RagdollFight
                 bool close = toThem.magnitude < grabDistance;
                 i.grabLeft = i.grabRight = close;
                 i.headbutt = BotPhysique.WantsHeadbutt(self, target, toThem.magnitude);
+                i.punch = BotPhysique.WantsPunch(self, target, toThem.magnitude);
             }
             decision = i;
             return i;

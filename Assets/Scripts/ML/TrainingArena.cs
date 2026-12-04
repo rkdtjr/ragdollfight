@@ -176,6 +176,10 @@ namespace RagdollFight
                 stats.Add("Skill/Headbutts", Fighters[0].HeadbuttCount);
                 stats.Add("Skill/HeadbuttHits", Fighters[0].HeadbuttHits);
                 stats.Add("Skill/OpponentHeadbuttHits", Fighters[1].HeadbuttHits);
+                stats.Add("Skill/Punches", Fighters[0].PunchCount);
+                stats.Add("Skill/PunchHits", Fighters[0].PunchHits);
+                stats.Add("Skill/StunKOsDealt", Fighters[1].StunKOs);
+                stats.Add("Skill/StunKOsTaken", Fighters[0].StunKOs);
             }
             stats.Add("Match/Loss", result < 0 ? 1f : 0f);
             stats.Add("Match/RingOutWin", ringOutWin ? 1f : 0f);

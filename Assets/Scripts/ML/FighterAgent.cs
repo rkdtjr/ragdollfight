@@ -60,7 +60,7 @@ namespace RagdollFight
         }
         public static readonly int[] ActionBranches = { 9, 2, 2, 2, 2, 3 };
         /// <summary>스킬 모델: 위 + 박치기 2</summary>
-        public static readonly int[] SkillActionBranches = { 9, 2, 2, 2, 2, 3, 2 };
+        public static readonly int[] SkillActionBranches = { 9, 2, 2, 2, 2, 3, 2, 2 };
         /// <summary>학습할 때 스킬 행동을 넣을지 (-skills 1). 모델 추론은 파일 이름에 "Skill"이 있으면 스킬 모델</summary>
         public static bool TrainWithSkills;
         public static bool ModelUsesSkills(Unity.InferenceEngine.ModelAsset m) => m.name.Contains("Skill");
@@ -276,7 +276,7 @@ namespace RagdollFight
                 i.aim = new Vector2(fw.x, fw.z);
             }
             i.armPitch = a[5] - 1f;
-            if (UsesSkills) i.headbutt = a[6] == 1;
+            if (UsesSkills) { i.headbutt = a[6] == 1; i.punch = a[7] == 1; }
             current = i;
 
             // --- 보상 B (작은 shaping) ---

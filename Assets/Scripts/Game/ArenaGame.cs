@@ -303,7 +303,7 @@ namespace RagdollFight
             GUILayout.Space(10);
             GUILayout.Label("스킬", head);
             int skCur = FighterController.SkillsEnabled ? 1 : 0;
-            int sk = GUILayout.Toolbar(skCur, new[] { "없음", "박치기 (F 키, 2P는 /)" }, btn, GUILayout.Height(30));
+            int sk = GUILayout.Toolbar(skCur, new[] { "없음", "박치기 F · 펀치 E (2P: / · 오른쪽 Ctrl)" }, btn, GUILayout.Height(30));
             if (sk != skCur) { FighterController.SkillsEnabled = sk == 1; StartRound(); }
 
             GUILayout.Space(10);

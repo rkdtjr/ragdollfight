@@ -19,6 +19,8 @@ namespace RagdollFight
         public bool jump;
         /// <summary>스킬: 박치기 (FighterController.SkillsEnabled일 때만 동작)</summary>
         public bool headbutt;
+        /// <summary>스킬: 펀치 (팔을 번갈아 뻗는다)</summary>
+        public bool punch;
 
         /// <summary>ML-Agents 이산 행동(0 = 정지, 1~8 = 북쪽부터 시계방향 45도씩)을 이동 벡터로 바꾼다.</summary>
         public static Vector2 MoveFromIndex(int index)

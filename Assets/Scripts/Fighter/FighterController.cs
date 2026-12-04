@@ -114,7 +114,25 @@ namespace RagdollFight
         public float headbuttKoDuration = 1.0f;
         [Tooltip("스태미나 O 규칙에서 박치기 1번에 드는 스태미나")]
         public float headbuttStaminaCost = 0.2f;
-        /// <summary>스킬(박치기) 사용 가능 여부 (모든 파이터 공통). 기본 꺼짐</summary>
+        [Header("Skill: 펀치 + 기절 게이지")]
+        [Tooltip("주먹(아래팔)에 주는 앞쪽 속도 (m/s)")]
+        public float punchSpeed = 9f;
+        public float punchCooldown = 0.5f;
+        [Tooltip("이 시간 안에 주먹이 상대 몸에 닿으면 맞은 것")]
+        public float punchActiveTime = 0.2f;
+        public float punchHitSpeed = 2f;
+        [Tooltip("펀치 1번에 쌓이는 상대 기절 게이지 (1이 되면 기절)")]
+        public float punchStun = 0.35f;
+        [Tooltip("맞은 상대 가슴에 주는 밀려나는 속도 (m/s)")]
+        public float punchKnockback = 1.5f;
+        public float punchStaminaCost = 0.08f;
+        [Tooltip("기절 게이지가 가득 찼을 때 기절 시간 (초)")]
+        public float stunKoDuration = 1.5f;
+        [Tooltip("기절 게이지가 초당 줄어드는 양")]
+        public float stunDecay = 0.15f;
+        [Tooltip("스킬 모드에서 스태미나 회복 속도 배율")]
+        public float skillRegenMult = 0.5f;
+        /// <summary>스킬(박치기·펀치) 사용 가능 여부 (모든 파이터 공통). 기본 꺼짐</summary>
         public static bool SkillsEnabled;
 
         [Header("Knockout")]
@@ -167,6 +185,44 @@ namespace RagdollFight
         float headbuttTimer, headbuttCooldownTimer, headbuttWindupTimer;
         /// <summary>박치기 준비 자세 중인지</summary>
         public bool IsWindingUp => headbuttWindupTimer > 0f;
+        float punchTimer, punchCooldownTimer;
+        bool punchRight;
+        Vector3 punchDir;
+        /// <summary>테스트용: 이번 펀치의 주먹 최고 속도</summary>
+        public float LastPunchMaxSpeed { get; private set; }
+        Rigidbody punchFist;
+        /// <summary>기절 게이지 (0~1). 펀치를 맞으면 쌓이고, 1이 되면 기절한다</summary>
+        public float Stun { get; private set; }
+        public int PunchCount { get; private set; }
+        public int PunchHits { get; private set; }
+        public int StunKOs { get; private set; }
+
+        /// <summary>기절 게이지를 쌓는다. 가득 차면 기절(잡은 손이 풀림)하고 게이지는 0이 된다.</summary>
+        public void AddStun(float amount)
+        {
+            Stun += amount;
+            if (Stun >= 1f) { Stun = 0f; StunKOs++; KnockOut(stunKoDuration); }
+        }
+
+        void CheckPunchHit()
+        {
+            if (punchFist.linearVelocity.magnitude < punchHitSpeed) return;
+            // 아래팔 중심에서 주먹 쪽(앞)으로 조금 나간 지점을 검사한다
+            int n = Physics.OverlapSphereNonAlloc(punchFist.worldCenterOfMass + punchDir * 0.15f, 0.22f, hbHits, ~0, QueryTriggerInteraction.Ignore);
+            for (int k = 0; k < n; k++)
+            {
+                var rb = hbHits[k].attachedRigidbody;
+                if (rb == null || Owns(rb)) continue;
+                var other = rb.GetComponentInParent<FighterController>();
+                if (other == null || other == this) continue;
+                punchTimer = 0f;
+                PunchHits++;
+                Vector3 d = Flat(other.Body[Part.Chest].position - Body[Part.Chest].position);
+                other.Body[Part.Chest].AddForce(d * punchKnockback, ForceMode.VelocityChange);
+                other.AddStun(punchStun);
+                return;
+            }
+        }
         Vector3 headbuttDir;
         /// <summary>박치기 판정 시간 중인지</summary>
         public bool IsHeadbutting => headbuttTimer > 0f;
@@ -395,6 +451,34 @@ namespace RagdollFight
                 CheckHeadbuttHit();
             }
 
+            // ── 스킬: 펀치 ── 팔을 번갈아 앞으로 뻗는다. 맞히면 상대 기절 게이지가 쌓인다
+            if (Stun > 0f) Stun = Mathf.Max(0f, Stun - stunDecay * dt);
+            if (punchTimer > 0f) punchTimer -= dt;
+            if (punchCooldownTimer > 0f) punchCooldownTimer -= dt;
+            if (SkillsEnabled && input.punch && punchCooldownTimer <= 0f && c > 0.8f && !IsLifted && !IsWindingUp
+                && (PhysicsOnly || Stamina >= punchStaminaCost))
+            {
+                punchRight = !punchRight;
+                punchFist = Body[punchRight ? Part.LowerArmR : Part.LowerArmL];
+                var upper = Body[punchRight ? Part.UpperArmR : Part.UpperArmL];
+                Vector3 pd = Flat(facing);
+                punchDir = pd;
+                LastPunchMaxSpeed = 0f;
+                punchFist.AddForce(pd * punchSpeed + Vector3.up * 0.5f, ForceMode.VelocityChange);
+                upper.AddForce(pd * (punchSpeed * 0.5f), ForceMode.VelocityChange);
+                chest.AddForce(pd * 1.5f, ForceMode.VelocityChange);
+                punchTimer = punchActiveTime;
+                punchCooldownTimer = punchCooldown;
+                PunchCount++;
+                if (!PhysicsOnly) Stamina = Mathf.Clamp01(Stamina - punchStaminaCost);
+            }
+            if (punchTimer > 0f && punchFist != null)
+            {
+                if (punchTimer > punchActiveTime - 0.1f) punchFist.AddForce(punchDir * 80f, ForceMode.Acceleration);
+                LastPunchMaxSpeed = Mathf.Max(LastPunchMaxSpeed, punchFist.linearVelocity.magnitude);
+                CheckPunchHit();
+            }
+
             // ── 점프 ──
             jumpTimer -= dt;
             if (input.jump && jumpTimer <= 0f && c > 0.8f && !IsLifted)
@@ -463,7 +547,7 @@ namespace RagdollFight
             if (PhysicsOnly) { Stamina = 1f; IsExhausted = false; return; }
             int holding = (LeftHand.IsGrabbing ? 1 : 0) + (RightHand.IsGrabbing ? 1 : 0);
             if (holding > 0) Stamina -= gripDrainPerHand * holding * dt;
-            else Stamina += gripRegen * dt;
+            else Stamina += gripRegen * (SkillsEnabled ? skillRegenMult : 1f) * dt;
             Stamina = Mathf.Clamp01(Stamina);
 
             if (Stamina <= 0f) IsExhausted = true;               // 바닥나면 손이 풀린다 (SetArm에서 reach = false)
@@ -550,6 +634,9 @@ namespace RagdollFight
             jumpTimer = 0f;
             headbuttTimer = headbuttCooldownTimer = headbuttWindupTimer = 0f;
             HeadbuttCount = HeadbuttHits = 0;
+            punchTimer = punchCooldownTimer = 0f;
+            Stun = 0f;
+            PunchCount = PunchHits = StunKOs = 0;
             walkPhase = 0f;
         }
     }
