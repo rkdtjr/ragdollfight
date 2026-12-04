@@ -27,7 +27,7 @@ behaviors:
     keep_checkpoints: 5
 
 env_settings:
-  env_path: C:/Users/m0105/AppData/Local/ragdollfight/env_ex/RagdollTrain  # gRPC DLL이 한글 경로에서 안 열려서 영문 경로에 둔다
+  env_path: C:/Users/m0105/AppData/Local/ragdollfight/env_skill/RagdollTrain  # gRPC DLL이 한글 경로에서 안 열려서 영문 경로에 둔다
   num_envs: 4
   env_args: ["-arenas", "8", "-shaping", "1", "-mutualFall", "-0.5", "-rules", "stamina", "-skills", "1", "-botSkills", "1"]
 

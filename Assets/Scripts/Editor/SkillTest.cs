@@ -28,13 +28,13 @@ namespace RagdollFight.EditorTools
             try
             {
                 foreach (bool held in new[] { false, true })
-                    foreach (float gap in new[] { 0.8f, 1.0f, 1.2f })
+                    foreach (float gap in new[] { 0.8f, 1.0f, 1.3f, 1.6f, 2.0f })
                     {
                         FighterController.SkillsEnabled = true;
                         var r = Trial(gap, held, out int count, out int hits);
                         bool pass = r.ko && (!held || r.released);
                         // 잡혀 있을 때는 상대 팔 길이만큼 떨어져 있어서, 가까이(0.8m) 붙은 경우만 검사한다
-                        bool check = held ? gap <= 0.8f : gap <= 1.0f;
+                        bool check = held ? gap <= 0.8f : gap <= 1.6f;
                         if (check) ok &= pass;
                         Debug.Log($"[Skill] gap={gap:F1} held={held} | headbutts={count} hits={hits} opponentKO={r.ko} releasedGrip={r.released} myKO={r.selfKo} {(check ? (pass ? "PASS" : "FAIL") : "(참고)")}");
                     }
@@ -82,17 +82,18 @@ namespace RagdollFight.EditorTools
             ia.v = new FighterInput { aim = new Vector2(1f, 0f), headbutt = true };
             bool ko = false, selfKo = false;
             var ah = a.Body[Part.Head]; var bc = b.Body[Part.Chest];
-            float minD = 99f, maxV = 0f;
+            float minD = 99f, maxV = 0f, maxPush = 0f, bx0 = b.Body[Part.Hips].position.x;
             for (int s = 0; s < 150; s++)
             {
                 a.Step(dt); b.Step(dt); Physics.Simulate(dt);
                 minD = Mathf.Min(minD, Vector3.Distance(ah.position, bc.position));
+                maxPush = Mathf.Max(maxPush, b.Body[Part.Hips].position.x - bx0);
                 maxV = Mathf.Max(maxV, ah.linearVelocity.magnitude);
                 ko |= b.IsKnockedOut;
                 selfKo |= a.IsKnockedOut;
             }
             bool stillHolding = b.LeftHand.GrabbedFighter == a || b.RightHand.GrabbedFighter == a;
-            Debug.Log($"[Skill]   start head-chest {Vector3.Distance(ah.position, bc.position):F2} minDist={minD:F2} maxHeadSpeed={maxV:F1}");
+            Debug.Log($"[Skill]   start head-chest {Vector3.Distance(ah.position, bc.position):F2} minDist={minD:F2} maxHeadSpeed={maxV:F1} opponentPushed={maxPush:F2}m");
             count = a.HeadbuttCount;
             hits = a.HeadbuttHits;
             return (ko, held && wasHolding && !stillHolding, selfKo);
