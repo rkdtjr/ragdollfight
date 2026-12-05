@@ -45,6 +45,7 @@ namespace RagdollFight.EditorTools
                 if (Want("punchDiag")) TestPunchDiag();
                 if (Want("ko")) TestKO();
                 if (Want("stamina")) TestStamina();
+                if (Want("grab")) TestGrab();
                 if (Want("getup")) TestGetUp();
                 if (Want("duel"))
                 {
@@ -324,12 +325,14 @@ namespace RagdollFight.EditorTools
         static void TestPunchImpact()
         {
             foreach (bool aa in new[] { true, false })
-            foreach (float arm in new[] { 4f, 6f, 10f })
+            foreach (float aimErr in new[] { 0f, 20f })
+            foreach (float arm in new[] { 6f })
             {
                 var rows = new List<string>();
                 var js = new List<float>();
                 var ratios = new List<float>();
-                foreach (float d in new[] { 0.55f, 0.7f, 0.85f })
+                Vector2 aimV = new Vector2(Mathf.Sin(aimErr * Mathf.Deg2Rad), Mathf.Cos(aimErr * Mathf.Deg2Rad));
+                foreach (float d in new[] { 0.5f, 0.6f, 0.7f, 0.85f, 1.0f })
                     foreach (float pitch in new[] { 0f, 0.35f })
                     {
                         var root = NewRoot("punch");
@@ -346,24 +349,24 @@ namespace RagdollFight.EditorTools
                         float peak = 0f, prevFist = 0f, atContact = -1f;
                         for (int i = 0; i < 80; i++)
                         {
-                            atk.SetInput(Vector2.zero, new Vector2(0f, 1f), pitch, false, i < 5);
+                            atk.SetInput(Vector2.zero, aimV, pitch, false, i < 5);
                             Sim(1, atk, tgt);
                             float fs = fore.GetPointVelocity(atk.proto.FistTip(false)).magnitude;
                             tgt.proto.ResolveHeadContact();
-                            if (atContact < 0f && tgt.proto.HeadHits.Any(h => h.byArm && h.impulse > 0.3f)) atContact = prevFist;
+                            if (atContact < 0f && tgt.proto.HeadHits.Any(h => h.byStrike && h.impulse > 0.3f)) atContact = prevFist;
                             peak = Mathf.Max(peak, fs);
                             prevFist = fs;
                         }
                         Vector3 disp = atk.Com() - c0; disp.y = 0f;
-                        var armHits = tgt.proto.HeadHits.Where(h => h.byArm && h.impulse > 0.3f).ToList();
+                        var armHits = tgt.proto.HeadHits.Where(h => h.byStrike && h.impulse > 0.3f).ToList();
                         float maxJ = armHits.Count > 0 ? armHits.Max(h => h.impulse) : 0f;
                         float maxRel = armHits.Count > 0 ? armHits.Max(h => h.relSpeed) : 0f;
                         if (armHits.Count > 0) { js.Add(maxJ); ratios.Add(atContact / Mathf.Max(peak, 1e-3f)); }
                         rows.Add($"d{d}/p{pitch}:hit={armHits.Count > 0},J={F(maxJ)},rel={F(maxRel)},fistPeak={F(peak)},fistAtContact={F(atContact)},atkDisp={F(disp.magnitude)}");
                         Destroy(root);
                     }
-                string sum = js.Count > 0 ? $"hits={js.Count}/6 J p50={F(Pct(js, 0.5f))} max={F(js.Max())} contact/peak p50={F(Pct(ratios, 0.5f))}" : "hits=0/6";
-                Log($"punchImpact autoAim={aa} punch={arm}: {sum} | " + string.Join(" | ", rows));
+                string sum = js.Count > 0 ? $"hits={js.Count}/10 J p50={F(Pct(js, 0.5f))} min={F(js.Min())} max={F(js.Max())} contact/peak p50={F(Pct(ratios, 0.5f))}" : "hits=0/10";
+                Log($"punchImpact autoAim={aa} aimErr={aimErr} punch={arm}: {sum} | " + string.Join(" | ", rows));
             }
         }
 
@@ -456,7 +459,13 @@ namespace RagdollFight.EditorTools
                     if (koAtPunch < 0 && tgt.proto.State == BodyState.KO) { koAtPunch = punches; koT = i * Dt; }
                     if (koT > 0f && upT < 0f && tgt.proto.GetUpCount > 0) { upT = i * Dt - koT; break; }
                 }
-                Log($"ko d={d}: punchesToKO={(koAtPunch < 0 ? "none(>" + punches + ")" : koAtPunch.ToString())}, cleanHits={tgt.proto.CleanHitsTaken}, koDuration={F(tgt.proto.LastKoDuration)}s, koToStanding={(upT < 0 ? "-" : F(upT))}s, getUpPhase={F(tgt.proto.LastGetUpDuration)}s, tgtFalls={tgt.proto.FallCount} | hits(J/concussion): {string.Join(" ", perHit)}");
+                var sj = new List<float>(); float lt = -1f;
+                foreach (var x in tgt.proto.HeadHits.Where(x => x.byStrike))
+                    if (x.time - lt > 0.15f) { sj.Add(x.impulse); lt = x.time; }
+                    else if (sj.Count > 0) sj[sj.Count - 1] = Mathf.Max(sj[sj.Count - 1], x.impulse);
+                int strikeHits = sj.Count(x => x > 0.3f);
+                perHit.Insert(0, "strikeJ=[" + string.Join(",", sj.Select(F)) + "] clean:");
+                Log($"ko d={d}: strikeHeadHits={strikeHits}, punchesToKO={(koAtPunch < 0 ? "none(>" + punches + ")" : koAtPunch.ToString())}, cleanHits={tgt.proto.CleanHitsTaken}, koDuration={F(tgt.proto.LastKoDuration)}s, koToStanding={(upT < 0 ? "-" : F(upT))}s, getUpPhase={F(tgt.proto.LastGetUpDuration)}s, tgtFalls={tgt.proto.FallCount} | hits(J/concussion): {string.Join(" ", perHit)}");
                 Destroy(root);
             }
         }
@@ -497,6 +506,39 @@ namespace RagdollFight.EditorTools
             }
         }
 
+        // ───────────────────────── 잡기 (끌림) ─────────────────────────
+
+        static void TestGrab()
+        {
+            foreach (float attract in new[] { 0f, 0.35f })
+            {
+                var row = new List<string>();
+                foreach (float d in new[] { 0.5f, 0.65f, 0.8f, 0.95f })
+                    foreach (float pitch in new[] { -0.3f, 0f, 0.35f })
+                    {
+                        var root = NewRoot("grab");
+                        Floor(root);
+                        var a = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => p.grabAttractDist = attract);
+                        var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f), NoKO);
+                        a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
+                        a.SetInput(Vector2.zero, new Vector2(0f, 1f), pitch, false, false);
+                        b.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
+                        Sim(200, a, b);
+                        float t = -1f;
+                        for (int i = 0; i < 150; i++)
+                        {
+                            a.SetInput(Vector2.zero, new Vector2(0f, 1f), pitch, false, true);
+                            Sim(1, a, b);
+                            if (a.proto.IsGripping(b.proto)) { t = i * Dt; break; }
+                        }
+                        row.Add($"d{d}/p{pitch}:{(t < 0 ? "-" : F(t))}");
+                        Destroy(root);
+                    }
+                int ok = row.Count(r => !r.EndsWith(":-"));
+                Log($"grab attract={attract}: success={ok}/{row.Count} (time to grip, s) | {string.Join(" ", row)}");
+            }
+        }
+
         // ───────────────────────── 넘어짐 → 기립 ─────────────────────────
 
         static void TestGetUp()
@@ -518,7 +560,7 @@ namespace RagdollFight.EditorTools
                     for (int i = 0; i < 800; i++)
                     {
                         Sim(1, f);
-                        if (downAt < 0f && f.proto.State == BodyState.Down) downAt = i * Dt;
+                        if (downAt < 0f && f.proto.State == BodyState.Recovering) downAt = i * Dt;
                         if (downAt >= 0f && f.proto.State == BodyState.Standing) { times.Add(i * Dt - downAt); stoodN++; break; }
                     }
                     if (downAt >= 0f) fellN++;
@@ -552,6 +594,7 @@ namespace RagdollFight.EditorTools
             var armJ = new List<float>();
             var otherJ = new List<float>();
             int strikeContacts = 0;
+            var causes = new Dictionary<string, int>();
             var outcomes = new StringBuilder();
             for (int t = 0; t < trials; t++)
             {
@@ -592,11 +635,13 @@ namespace RagdollFight.EditorTools
                 {
                     foreach (var f in fs)
                     {
+                        foreach (var kv in f.proto.FallCauses) causes[kv.Key] = (causes.TryGetValue(kv.Key, out int c0) ? c0 : 0) + kv.Value;
                         kos += f.proto.KoCount; falls += f.proto.FallCount; getups += f.proto.GetUpCount; punches += f.proto.PunchCount;
+                        float lastT = -1f;
                         foreach (var h in f.proto.HeadHits.Where(h => h.fromFighter))
                         {
                             (h.byStrike ? strikeJ : h.byArm ? armJ : otherJ).Add(h.impulse);
-                            if (h.byStrike && h.enter) strikeContacts++;
+                            if (h.byStrike && h.impulse > 0.3f && h.time - lastT > 0.15f) { strikeContacts++; lastT = h.time; }
                         }
                     }
                     extra = $"/ko{a.proto.KoCount}-{b.proto.KoCount}/fall{a.proto.FallCount}-{b.proto.FallCount}";
@@ -605,7 +650,7 @@ namespace RagdollFight.EditorTools
                 Destroy(root);
             }
             string J(List<float> v) => v.Count > 0 ? $"n={v.Count} p50={F(Pct(v, 0.5f))} p90={F(Pct(v, 0.9f))} max={F(v.Max())}" : "n=0";
-            string pstats = useProto ? $", KO={kos}, falls={falls}, getUps={getups}, punches={punches} | headStrikeEnters={strikeContacts} | headJ strike[{J(strikeJ)}] armNonStrike[{J(armJ)}] body[{J(otherJ)}]" : "";
+            string pstats = useProto ? $", KO={kos}, falls={falls}, getUps={getups}, punches={punches} | headStrikeHits(J>0.3)={strikeContacts}, fallCauses[{string.Join(" ", causes.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + "=" + kv.Value))}] (S=피격 C=몸접촉 P=자기펀치) | headJ strike[{J(strikeJ)}] armNonStrike[{J(armJ)}] body[{J(otherJ)}]" : "";
             Log($"duel {name}: ringOut A={ringA} B={ringB} both={ringBoth} none={none} / {trials}{pstats} |{outcomes}");
         }
 
