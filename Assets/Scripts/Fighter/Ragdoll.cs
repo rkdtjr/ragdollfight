@@ -9,6 +9,9 @@ namespace RagdollFight
         UpperLegL, LowerLegL, UpperLegR, LowerLegR
     }
 
+    /// <summary>체형. Human = 기존 (키 약 1.95 m, 긴 다리), Chunky = 짧은 다리·큰 몸통·큰 머리·짧은 팔에 무거운 주먹 (키 약 1.66 m)</summary>
+    public enum BodyShape { Human, Chunky }
+
     /// <summary>
     /// Gang Beasts 스타일의 짧고 통통한 래그돌을 코드로 만든다.
     /// 부위마다 Rigidbody + 캡슐/구 콜라이더, 부위끼리는 ConfigurableJoint(회전만 허용)로 잇는다.
@@ -28,19 +31,110 @@ namespace RagdollFight
 
         public Rigidbody this[Part p] => bodies[(int)p];
 
+        public BodyShape Shape { get; private set; }
+        /// <summary>어깨 관절이 가슴 중심보다 높은 거리</summary>
+        public float ShoulderAboveChest { get; private set; } = 0.21f;
+        /// <summary>어깨 관절 ~ 주먹 끝 (선 자세 기준)</summary>
+        public float ArmLength { get; private set; } = 0.73f;
+        /// <summary>고관절 ~ 발바닥</summary>
+        public float LegLength { get; private set; } = 0.73f;
+        /// <summary>정강이 중심 ~ 발바닥</summary>
+        public float LowerLegHalf { get; private set; } = 0.19f;
+        /// <summary>정수리 높이</summary>
+        public float Height { get; private set; } = 1.95f;
+
         readonly Vector2[] baseDrive = new Vector2[PartCount]; // (spring, damper)
         readonly Vector3[] restLocalPos = new Vector3[PartCount];
         Collider[] colliders;
 
-        public static Ragdoll Create(string name, Vector3 position, Quaternion rotation, Color color, Transform parent = null)
+        public static Ragdoll Create(string name, Vector3 position, Quaternion rotation, Color color, Transform parent = null, BodyShape shape = BodyShape.Human)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.SetPositionAndRotation(position, rotation);
             var ragdoll = go.AddComponent<Ragdoll>();
-            ragdoll.Build(color);
+            ragdoll.Shape = shape;
+            if (shape == BodyShape.Chunky) ragdoll.BuildChunky(color);
+            else ragdoll.Build(color);
             return ragdoll;
         }
+
+        /// <summary>
+        /// 짧은 다리·큰 몸통·큰 머리·짧은 팔에 큰 주먹(보기만, 질량 1.6 kg). 무게중심이 낮음 (총 42 kg).
+        /// 부위·관절 구성은 Human과 같음 (11부위) → 컨트롤러 그대로 사용, 치수만 Shoulder/Arm/Leg 속성으로 전달
+        /// </summary>
+        void BuildChunky(Color color)
+        {
+            var bodyMat = new PhysicsMaterial("RagdollBody") { dynamicFriction = 0.5f, staticFriction = 0.5f, bounciness = 0f };
+            var legMat = new PhysicsMaterial("RagdollLeg")
+            {
+                dynamicFriction = 0.05f, staticFriction = 0.05f, bounciness = 0f,
+                frictionCombine = PhysicsMaterialCombine.Minimum
+            };
+            Material visual = null;
+
+            Sphere(Part.Hips, new Vector3(0f, 0.50f, 0f), 0.26f, 10f, bodyMat, color, ref visual);
+            Capsule(Part.Chest, new Vector3(0f, 0.86f, 0f), 0.33f, 0.66f, 13f, bodyMat, color, ref visual);   // 0.53 ~ 1.19
+            Sphere(Part.Head, new Vector3(0f, 1.40f, 0f), 0.26f, 4f, bodyMat, color, ref visual);              // 정수리 1.66
+            for (int side = 0; side < 2; side++)
+            {
+                float s = side == 0 ? -1f : 1f;
+                Capsule(side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(0.42f * s, 0.945f, 0f), 0.10f, 0.27f, 1.5f, bodyMat, color, ref visual); // 어깨 1.08 ~ 팔꿈치 0.81
+                Capsule(side == 0 ? Part.LowerArmL : Part.LowerArmR, new Vector3(0.42f * s, 0.665f, 0f), 0.12f, 0.29f, 1.6f, bodyMat, color, ref visual); // ~ 주먹 끝 0.52
+                Capsule(side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.32f, 0f), 0.12f, 0.20f, 2.5f, legMat, color, ref visual);   // 고관절 0.42 ~ 무릎 0.22
+                Capsule(side == 0 ? Part.LowerLegL : Part.LowerLegR, new Vector3(0.14f * s, 0.11f, 0f), 0.11f, 0.22f, 2.0f, legMat, color, ref visual);   // ~ 발바닥 0
+            }
+            Joint(Part.Chest, Part.Hips, new Vector3(0f, 0.62f, 0f), 1000f, 80f, 40f, 30f);
+            Joint(Part.Head, Part.Chest, new Vector3(0f, 1.18f, 0f), 300f, 20f, 45f, 40f);
+            for (int side = 0; side < 2; side++)
+            {
+                float s = side == 0 ? -1f : 1f;
+                Joint(side == 0 ? Part.UpperArmL : Part.UpperArmR, Part.Chest, new Vector3(0.42f * s, 1.08f, 0f), 300f, 20f, 175f, 90f);
+                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(0.42f * s, 0.81f, 0f), 150f, 10f, 150f, 20f);
+                Joint(side == 0 ? Part.UpperLegL : Part.UpperLegR, Part.Hips, new Vector3(0.14f * s, 0.42f, 0f), 600f, 40f, 100f, 35f);
+                Joint(side == 0 ? Part.LowerLegL : Part.LowerLegR, side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.22f, 0f), 400f, 25f, 140f, 10f);
+            }
+            RestHipHeight = 0.51f;
+            ShoulderAboveChest = 1.08f - 0.86f;
+            ArmLength = 1.08f - 0.52f;
+            LegLength = 0.42f;
+            LowerLegHalf = 0.11f;
+            Height = 1.66f;
+
+            colliders = GetComponentsInChildren<Collider>();
+            for (int i = 0; i < colliders.Length; i++)
+                for (int j = i + 1; j < colliders.Length; j++)
+                    Physics.IgnoreCollision(colliders[i], colliders[j], true);
+            TotalMass = 0f;
+            foreach (var rb in bodies) TotalMass += rb.mass;
+
+            // 보이는 모양: 허리·어깨·큰 주먹·발·눈 (충돌·질량 없음)
+            if (visual.HasProperty("_Glossiness")) visual.SetFloat("_Glossiness", 0.35f);
+            if (eyeMat == null)
+            {
+                eyeMat = new Material(visual) { name = "Eye_Mat" };
+                if (eyeMat.HasProperty("_Color")) eyeMat.SetColor("_Color", new Color(0.08f, 0.08f, 0.1f));
+                if (eyeMat.HasProperty("_BaseColor")) eyeMat.SetColor("_BaseColor", new Color(0.08f, 0.08f, 0.1f));
+                if (eyeMat.HasProperty("_Glossiness")) eyeMat.SetFloat("_Glossiness", 0.8f);
+            }
+            Blob(Part.Chest, new Vector3(0f, 0.62f, 0f), new Vector3(0.62f, 0.40f, 0.58f), visual);
+            for (int side = 0; side < 2; side++)
+            {
+                float s = side == 0 ? -1f : 1f;
+                Part upperArm = side == 0 ? Part.UpperArmL : Part.UpperArmR;
+                Part lowerArm = side == 0 ? Part.LowerArmL : Part.LowerArmR;
+                Part lowerLeg = side == 0 ? Part.LowerLegL : Part.LowerLegR;
+                Blob(upperArm, new Vector3(0.41f * s, 1.07f, 0f), Vector3.one * 0.21f, visual);
+                Blob(lowerArm, new Vector3(0.42f * s, 0.81f, 0f), Vector3.one * 0.20f, visual);
+                Blob(lowerArm, new Vector3(0.42f * s, 0.53f, 0f), Vector3.one * 0.30f, visual);                 // 큰 주먹
+                Blob(lowerLeg, new Vector3(0.14f * s, 0.04f, 0.06f), new Vector3(0.24f, 0.12f, 0.32f), visual);
+                Blob(Part.Head, new Vector3(0.09f * s, 1.45f, 0.23f), new Vector3(0.07f, 0.09f, 0.04f), eyeMat);
+            }
+            if (UseSkin) RagdollSkin.ApplyChunky(this, color);
+        }
+
+        /// <summary>Chunky 체형에 매끈한 skinned 피부 사용 (false = 부위별 기본 도형)</summary>
+        public static bool UseSkin = true;
 
         void Build(Color color)
         {

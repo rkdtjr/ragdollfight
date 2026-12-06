@@ -2,6 +2,7 @@
 
 래그돌 격투 강화학습 (금오공대 GA3032/AK0028 1조). Unity 6 + ML-Agents(PPO)로 링아웃 격투 AI를 학습한다.
 게임 설명과 조작은 `README.md`, 이 문서는 **코드를 고치거나 실험을 돌릴 때 알아야 할 것**을 모은다.
+재설계 프로토타입(`Assets/Scripts/Proto`, 브랜치 `feat/active-ragdoll-rebuild`) 작업은 `docs/handoff-proto.md`부터 읽을 것.
 
 ## 1. 환경
 
