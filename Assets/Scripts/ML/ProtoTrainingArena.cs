@@ -48,6 +48,7 @@ namespace RagdollFight
         float randTimer;
         ProtoInput randInput;
         int episodes;
+        float epGripTime, epLiftTime;
 
         public void Build(Unity.InferenceEngine.ModelAsset model = null, int seed = 0)
         {
@@ -104,6 +105,7 @@ namespace RagdollFight
             judge.Reset();
             botStep = 0;
             randTimer = 0f;
+            epGripTime = epLiftTime = 0f;
 
             Agent.Bind(Fighters[0], Fighters[1]);
             if (opponentAgent != null) opponentAgent.Bind(Fighters[1], Fighters[0]);
@@ -204,6 +206,9 @@ namespace RagdollFight
             Fighters[0].Step(dt);
             Fighters[1].Step(dt);
 
+            if (Fighters[0].IsGripping(Fighters[1])) epGripTime += dt;
+            if (Fighters[0].IsLifting) epLiftTime += dt;
+
             TimeLeft -= dt;
             Arena.UpdateSuddenDeath(TimeLeft, suddenDeathTime, suddenDeathMinRadius);
 
@@ -239,6 +244,8 @@ namespace RagdollFight
                 stats.Add("Proto/OppKO", Fighters[1].KoCount);
                 stats.Add("Proto/SelfKO", Fighters[0].KoCount);
                 stats.Add("Proto/Punches", Fighters[0].PunchCount);
+                stats.Add("Proto/GripTime", epGripTime);
+                stats.Add("Proto/LiftTime", epLiftTime);
                 stats.Add("Proto/EpisodeLength", roundTime - TimeLeft);
             }
 

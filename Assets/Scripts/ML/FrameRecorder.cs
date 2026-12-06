@@ -10,9 +10,10 @@ namespace RagdollFight
     public class FrameRecorder : MonoBehaviour
     {
         public string dir;
-        public int everySteps = 5;      // 0.01초 스텝 기준 5 = 게임 시간 0.05초마다
-        public int maxFrames = 600;
-        public int width = 480, height = 270;
+        public int everySteps = 4;      // 0.01초 스텝 기준 4 = 25fps
+        public int maxFrames = 625;
+        public int width = 960, height = 540;
+        public bool quitWhenDone;
 
         Camera cam;
         RenderTexture rt;
@@ -24,17 +25,19 @@ namespace RagdollFight
             Directory.CreateDirectory(dir);
             cam = Camera.main;
             if (cam == null) { enabled = false; return; }
-            cam.transform.position = new Vector3(0f, 8.5f, -8.5f);
-            cam.transform.LookAt(new Vector3(0f, 0f, 0.5f));
-            cam.fieldOfView = 50f;
+            cam.transform.position = new Vector3(0f, 5.5f, -6.5f);
+            cam.transform.LookAt(new Vector3(0f, 0.5f, 0f));
+            cam.fieldOfView = 42f;
+            cam.backgroundColor = new Color(0.14f, 0.16f, 0.20f);
             rt = new RenderTexture(width, height, 24) { antiAliasing = 4 };
             tex = new Texture2D(width, height, TextureFormat.RGB24, false);
         }
 
         void FixedUpdate()
         {
-            if (saved >= maxFrames) return;
+            if (saved >= maxFrames) { if (quitWhenDone) Application.Quit(0); return; }
             if (step++ % everySteps != 0) return;
+            RagdollSkin.UpdateAll();
             var prev = cam.targetTexture;
             cam.targetTexture = rt;
             cam.Render();

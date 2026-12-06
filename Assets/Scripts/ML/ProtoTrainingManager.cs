@@ -32,6 +32,8 @@ namespace RagdollFight
 
         static string modelName;
         static string opponentModelName;
+        static string recordDir;
+        static int recordFrames = 625;
         static int evalGames, played, wins, losses, ringOutWins, mutualFalls, totalOppKOs;
         static float totalLength;
 
@@ -74,6 +76,9 @@ namespace RagdollFight
                 if (args[i] == "-selfplay" && float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float sp)) SelfPlayRatio = sp;
                 if (args[i] == "-model") modelName = args[i + 1];
                 if (args[i] == "-opponentModel") opponentModelName = args[i + 1];
+                if (args[i] == "-recordDir") recordDir = args[i + 1];
+                if (args[i] == "-recordFrames" && int.TryParse(args[i + 1], out int rf)) recordFrames = rf;
+                if (args[i] == "-skin") Ragdoll.UseSkin = args[i + 1] != "0";
                 if (args[i] == "-bot" && System.Enum.TryParse(args[i + 1], true, out ProtoTrainingArena.OppType b)) ProtoTrainingArena.ForcedBot = b;
                 if (args[i] == "-protoSet")
                 {
@@ -124,6 +129,14 @@ namespace RagdollFight
                 float h = Mathf.Max(cols, rows) * spacing * 0.7f + 6f;
                 cam.transform.position = center + new Vector3(0f, h, -h * 0.75f);
                 cam.transform.LookAt(center);
+            }
+
+            if (!string.IsNullOrEmpty(recordDir))
+            {
+                var rec = gameObject.AddComponent<FrameRecorder>();
+                rec.dir = recordDir;
+                rec.maxFrames = recordFrames;
+                rec.quitWhenDone = true;
             }
         }
     }

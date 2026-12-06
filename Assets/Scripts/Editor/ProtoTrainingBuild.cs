@@ -27,9 +27,25 @@ namespace RagdollFight.EditorTools
             EditorSceneManager.SaveScene(scene, ScenePath);
         }
 
+        static void KeepStandardShader()
+        {
+            var shader = Shader.Find("Standard");
+            if (shader == null) return;
+            var gs = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.GraphicsSettings>("ProjectSettings/GraphicsSettings.asset");
+            var so = new SerializedObject(gs);
+            var list = so.FindProperty("m_AlwaysIncludedShaders");
+            for (int i = 0; i < list.arraySize; i++)
+                if (list.GetArrayElementAtIndex(i).objectReferenceValue == shader) return;
+            list.InsertArrayElementAtIndex(list.arraySize);
+            list.GetArrayElementAtIndex(list.arraySize - 1).objectReferenceValue = shader;
+            so.ApplyModifiedProperties();
+            AssetDatabase.SaveAssets();
+        }
+
         public static void BuildLinux()
         {
             Physics.simulationMode = SimulationMode.FixedUpdate;
+            KeepStandardShader();
             CreateScene();
             string output = "env/ProtoTrain.x86_64";
             var args = System.Environment.GetCommandLineArgs();

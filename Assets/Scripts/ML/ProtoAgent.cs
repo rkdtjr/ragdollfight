@@ -10,16 +10,18 @@ namespace RagdollFight
     /// <summary>
     /// ProtoFighter 강화학습 에이전트.
     /// 기준 좌표계: 상대를 바라보는 방향(+z).
-    /// 행동 MultiDiscrete [9, 2, 3, 2, 2, 2]:
+    /// 행동 MultiDiscrete [9, 2, 3, 3, 3, 2]:
     ///   0: move 9방향 (0=정지, 1~8=앞부터 시계방향)
     ///   1: aim 2 (0=상대 쪽, 1=가장자리 바깥쪽)
     ///   2: pitch 3 (-0.6 아래 / 0.15 수평 / 0.35 위)
-    ///   3: handL 2, 4: handR 2, 5: raise 2
+    ///   3: handL 3 (0=뗌, 1=짧게 탭=펀치, 2=꾹 누름=잡기 진입·유지)
+    ///   4: handR 3 (동일)
+    ///   5: raise 2 (만세·들기)
     /// </summary>
     public class ProtoAgent : Agent
     {
         public const int ObservationSize = 44;
-        public static readonly int[] ActionBranches = { 9, 2, 3, 2, 2, 2 };
+        public static readonly int[] ActionBranches = { 9, 2, 3, 3, 3, 2 };
 
         [Header("Shaping rewards")]
         public bool shaping = true;
@@ -40,6 +42,11 @@ namespace RagdollFight
         float prevDist, prevOppEdge;
         int prevOppHits, prevOppKOs;
         bool grabbedKoThisKo, liftedThisKo;
+        readonly float[] holdTimer = new float[2];
+        readonly bool[] prevHandOut = new bool[2];
+        int decisionStep;
+        const int DecisionPeriodSteps = 5;
+        const float GrabHoldCommit = 0.32f; // Windup(0.15)+Strike(0.10)+여유(0.07) → 한 번의 2 결정으로 잡기까지 도달
 
         public static ProtoAgent Create(Transform parent, ProtoTrainingArena env, Unity.InferenceEngine.ModelAsset model, int teamId = 0)
         {
@@ -59,7 +66,7 @@ namespace RagdollFight
             var agent = go.AddComponent<ProtoAgent>();
             agent.Env = env;
             var dr = go.AddComponent<DecisionRequester>();
-            dr.DecisionPeriod = 5; // 0.05s = 20Hz
+            dr.DecisionPeriod = DecisionPeriodSteps; // 0.05s = 20Hz
             dr.TakeActionsBetweenDecisions = true;
             go.SetActive(true);
             return agent;
@@ -76,6 +83,9 @@ namespace RagdollFight
             prevOppHits = opp != null ? opp.CleanHitsTaken : 0;
             prevOppKOs = opp != null ? opp.KoCount : 0;
             grabbedKoThisKo = liftedThisKo = false;
+            holdTimer[0] = holdTimer[1] = 0f;
+            prevHandOut[0] = prevHandOut[1] = false;
+            decisionStep = 0;
         }
 
         public override void OnEpisodeBegin()
@@ -90,6 +100,9 @@ namespace RagdollFight
                 prevOppKOs = Opponent.KoCount;
             }
             grabbedKoThisKo = liftedThisKo = false;
+            holdTimer[0] = holdTimer[1] = 0f;
+            prevHandOut[0] = prevHandOut[1] = false;
+            decisionStep = 0;
         }
 
         void UpdateFrame()
@@ -188,6 +201,34 @@ namespace RagdollFight
             sensor.AddObservation(of.z); // -1 = looking right at me
         }
 
+        bool ResolveHand(int k, int act, bool isGripping, float dt, int subStep)
+        {
+            if (holdTimer[k] > 0f) holdTimer[k] = Mathf.Max(0f, holdTimer[k] - dt);
+            bool outVal;
+            if (act == 2)
+            {
+                // 잡기 진입·유지: 아직 못 잡았으면 잡기 구간까지 0.32s 유지 보장
+                if (!isGripping) holdTimer[k] = GrabHoldCommit;
+                outVal = true;
+            }
+            else if (act == 1)
+            {
+                // 짧은 탭 = 펀치 1회 (직전에 누르고 있었으면 0스텝에 떼어 1스텝에 상승 엣지 생성)
+                holdTimer[k] = 0f;
+                if (subStep == 0) outVal = !prevHandOut[k];
+                else if (subStep == 1) outVal = true;
+                else outVal = false;
+            }
+            else
+            {
+                // 뗌: 이미 잡고 있으면 즉시 놓아 던지기 정밀도 확보. 잡으러 뻗는 중(holdTimer)이면 진입 완료까지 유지
+                if (isGripping) { holdTimer[k] = 0f; outVal = false; }
+                else outVal = holdTimer[k] > 0f;
+            }
+            prevHandOut[k] = outVal;
+            return outVal;
+        }
+
         public override void OnActionReceived(ActionBuffers actions)
         {
             if (Self == null || Opponent == null || Self.Body == null || Opponent.Body == null) return;
@@ -195,9 +236,15 @@ namespace RagdollFight
             int moveIdx = d[0];
             int aimMode = d[1];
             int pitchIdx = d[2];
-            bool handL = d[3] == 1;
-            bool handR = d[4] == 1;
+            int actL = d[3];
+            int actR = d[4];
             bool raise = d[5] == 1;
+
+            int subStep = decisionStep % DecisionPeriodSteps;
+            decisionStep++;
+            float dt = Time.fixedDeltaTime;
+            bool handL = ResolveHand(0, actL, Self.IsHandGripping(true), dt, subStep);
+            bool handR = ResolveHand(1, actR, Self.IsHandGripping(false), dt, subStep);
 
             Quaternion invFrame = Quaternion.Inverse(frame);
             Vector2 move = Vector2.zero;
@@ -223,7 +270,6 @@ namespace RagdollFight
             };
 
             // ── 스텝 보상 ──
-            float dt = Time.fixedDeltaTime;
             AddReward(-timePenaltyPerSecond * dt);
             if (!shaping) return;
 
