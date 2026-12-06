@@ -32,7 +32,7 @@ namespace RagdollFight.Proto
         public bool isHead;
         /// <summary>Collision.impulse 원값 (참고용)</summary>
         public float colImpulse;
-        public float relSpeed, time;
+        public float relSpeed, normalSpeed, impactDv, time;
         public string by;
         /// <summary>상대 팔(UpperArm/LowerArm)에 의한 접촉</summary>
         public bool byArm;
@@ -102,7 +102,7 @@ namespace RagdollFight.Proto
         [Tooltip("자동 조준 시 상대 부위 쪽 비중 (나머지는 입력 방향)")]
         public float autoAimWeight = 0.8f;
         public float autoAimConeDeg = 45f;
-        public float targetRange = 1.3f;
+        public float targetRange = 1.55f;
         public float armLength = 0.73f;
         [Header("먼 목표 보정 (몸이 따라감)")]
         public bool enableReachAdjust = true;
@@ -120,12 +120,12 @@ namespace RagdollFight.Proto
         [Header("들기 보조 (두 사람 사이 힘, 반작용 포함). 놓거나 힘이 빠지면 보조가 끊겨 그대로 떨어짐")]
         public bool enableLiftAssist = true;
         [Tooltip("들기 힘 상한 (두 손 합계) = 내 체중 × 이 값. 손 하나면 절반")]
-        public float liftMaxG = 1.5f;
+        public float liftMaxG = 2.5f;
         [Tooltip("목표: 잡은 대상이 내 발 중앙 기준 이 높이·앞 거리에 (m). 사람은 무게중심, 고정물은 잡은 점")]
         public float liftHeight = 2.0f, liftForward = 0.25f;
         [Tooltip("대상이 내 수직면 앞으로 이 거리보다 가까우면 뒤로 미는 성분 차단 (m)")]
         public float liftMinAhead = 0.15f;
-        public float liftKp = 40f, liftKd = 10f;
+        public float liftKp = 70f, liftKd = 14f;
         [Tooltip("드는 동안 추가 스태미나 소모 (/s)")]
         public float liftStaminaDrain = 0.1f;
         [Tooltip("들기 추가 스태미나 소모 (liftStaminaDrain). 기본 끔: 잡기 손별 소모만 적용, 들기·걷기 자체는 소모 없음")]
@@ -145,10 +145,10 @@ namespace RagdollFight.Proto
         public float regrabThreshold = 0.3f;
 
         [Header("KO")]
-        [Tooltip("충격 = 접촉 스텝의 부위 속도 변화량 Δv (m/s). 상대 충돌 속도가 koMinRelSpeed 이상이고 Δv > koImpulseMin일 때 피해")]
-        public float koMinRelSpeed = 3.0f, koImpulseMin = 0.45f;
+        [Tooltip("뉴턴 법선 충돌: 접촉 법선 속도 v_n >= koMinRelSpeed일 때 Δv = v_n·m_other/(m_me+m_other)로 피해 계산")]
+        public float koMinRelSpeed = 3.6f, koImpulseMin = 0.35f;
         [Tooltip("한 대 누적 = (Δv − koImpulseMin) / 이값")]
-        public float koImpulseScale = 6f;
+        public float koImpulseScale = 5.0f;
         public float concussionDecay = 0.05f;
         [Tooltip("KO 시간 = 기본 + 횟수당 추가 (상한)")]
         public float koBaseTime = 5.0f, koPerCount = 1.5f, koMaxTime = 9.0f;
@@ -363,7 +363,8 @@ namespace RagdollFight.Proto
             uprightCapScale = 4f; uprightKp = 2200f; uprightKd = 150f;
             spineStrength = 2.0f; spineDamperScale = 0.65f;
             headStrength = 0.85f; headDamperScale = 0.55f;
-            koMinRelSpeed = 3.0f; koImpulseMin = 0.45f; koImpulseScale = 6f;
+            koMinRelSpeed = 3.6f; koImpulseMin = 0.35f; koImpulseScale = 5.0f;
+            liftMaxG = 2.5f; liftKp = 70f; liftKd = 14f;
             staminaDrainPerHand = 0.07f; koBaseTime = 5.0f; koMaxTime = 9.0f;
         }
         public bool IsGripping(ProtoFighter f)
@@ -1341,15 +1342,11 @@ namespace RagdollFight.Proto
                 if (contactPending[k])
                 {
                     var h = pendingHits[k];
-                    Vector3 ddv = dv - partDvPrev[k];
-                    h.impulse = rb.mass * ddv.magnitude;
+                    h.impulse = rb.mass * h.impactDv;
                     HeadHits.Add(h);
-                    // 모든 강한 물리 충돌에 속도 충격(Δv, G-force) 비례 피해 — 몸통·머리(Hips/Chest/Head) 피격만 뇌진탕 (때린 자기 주먹·발 반동으로 자폭 방지)
-                    if (k <= (int)Part.Head)
-                    {
-                        float shock = ddv.magnitude;
-                        if ((!damageHeadOnly || h.isHead) && shock > best) best = shock;
-                    }
+                    // 뉴턴 법선 충돌 Δv 기반 피해 — 몸통·머리(Hips/Chest/Head) 피격만 뇌진탕
+                    if (k <= (int)Part.Head && (!damageHeadOnly || h.isHead) && h.impactDv > best)
+                        best = h.impactDv;
                     contactPending[k] = false;
                 }
                 if (updateBaseline) { partDvPrev[k] = dv; partVelPrev[k] = v; }
@@ -1841,17 +1838,19 @@ namespace RagdollFight.Proto
             if (owner == null || owner.Body == null) return;
             if (c.rigidbody != null && owner.Body.Owns(c.rigidbody)) return;
             float relSpd = c.relativeVelocity.magnitude;
+            float vn = c.contactCount > 0 ? Mathf.Abs(Vector3.Dot(c.relativeVelocity, c.GetContact(0).normal)) : 0f;
+            float mMe = partIndex >= 0 && partIndex < owner.Body.bodies.Length && owner.Body.bodies[partIndex] != null ? owner.Body.bodies[partIndex].mass : 1f;
             if (c.rigidbody == null || c.rigidbody.GetComponentInParent<Ragdoll>() == null)
             {
                 owner.ReportGroundContact(partIndex);
-                // 벽·바닥에 강하게 부딪힌 충격도 동일 기준(koMinRelSpeed)으로 피해 (발 착지 제외)
+                // 벽·바닥에 수직으로 강하게 부딪힌 충격도 동일 기준(v_n >= koMinRelSpeed)으로 피해 (발 착지 제외)
                 bool isFoot = partIndex == (int)Part.LowerLegL || partIndex == (int)Part.LowerLegR;
-                if (enter && !isFoot && relSpd >= owner.koMinRelSpeed)
+                if (enter && !isFoot && vn >= owner.koMinRelSpeed)
                 {
                     owner.ReportHeadContact(new HeadHit
                     {
                         part = partIndex, isHead = isHead,
-                        colImpulse = c.impulse.magnitude, relSpeed = relSpd, time = owner.SimTime,
+                        colImpulse = c.impulse.magnitude, relSpeed = relSpd, normalSpeed = vn, impactDv = vn, time = owner.SimTime,
                         fromFighter = false, by = c.collider != null ? c.collider.name : "world", enter = true,
                     });
                 }
@@ -1863,12 +1862,14 @@ namespace RagdollFight.Proto
             if (!fromFighter) return;
             string by = c.rigidbody.name;
             var sk = attacker.StrikeKindOf(c.rigidbody);
-            if (relSpd >= owner.koMinRelSpeed)
+            if (vn >= owner.koMinRelSpeed)
             {
+                float mOther = c.rigidbody.mass;
+                float dvContact = vn * (mOther / (mMe + mOther));
                 owner.ReportHeadContact(new HeadHit
                 {
                     part = partIndex, isHead = isHead,
-                    colImpulse = c.impulse.magnitude, relSpeed = relSpd, time = owner.SimTime,
+                    colImpulse = c.impulse.magnitude, relSpeed = relSpd, normalSpeed = vn, impactDv = dvContact, time = owner.SimTime,
                     fromFighter = true, attacker = attacker, by = by, byBody = c.rigidbody, hitDir = c.rigidbody.linearVelocity, byArm = by.Contains("Arm"), enter = enter,
                     byStrike = sk != StrikeKind.None, strikeKind = sk,
                 });

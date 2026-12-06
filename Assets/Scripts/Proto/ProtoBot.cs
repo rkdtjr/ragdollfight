@@ -17,8 +17,8 @@ namespace RagdollFight.Proto
         public Vector3 center;
         public float radius;
 
-        [Tooltip("펀치 거리 (골반 사이 수평 거리, m)")]
-        public float punchRange = 0.95f, keepDist = 0.7f;
+        [Tooltip("교전 진입 거리 · 펀치 유효 사거리 · 유지 거리 (골반 사이 수평 거리, m)")]
+        public float fightRange = 1.45f, punchRange = 1.30f, keepDist = 0.90f;
         public float punchIntervalMin = 0.35f, punchIntervalMax = 0.6f, tapTime = 0.07f;
         [Tooltip("싸우는 중 상대 쪽으로 계속 미는 이동 크기 (0 = keepDist 밖일 때만 접근)")]
         public float pressMove = 0f;
@@ -54,7 +54,12 @@ namespace RagdollFight.Proto
 
         bool grabCommitted;
 
-        void Go(Mode m) { mode = m; modeTime = 0f; if (m == Mode.Grab) grabCommitted = false; }
+        void Go(Mode m)
+        {
+            mode = m; modeTime = 0f;
+            if (m == Mode.Grab) grabCommitted = false;
+            if (m == Mode.Fight && nextPunch > 0.08f) nextPunch = 0.08f;
+        }
 
         /// <summary>내 위치에서 가장 가까운 가장자리까지 남은 거리</summary>
         /// <summary>경기장 모양이 원이 아닐 때: 가장자리까지 거리, 가장 가까운 가장자리 쪽 방향 (null = 원 center·radius)</summary>
@@ -82,13 +87,14 @@ namespace RagdollFight.Proto
             switch (mode)
             {
                 case Mode.Approach:
+                    if (oppKO) { Go(Mode.Grab); break; }
                     input.move = toOpp;
-                    if (dist < punchRange) Go(Mode.Fight);
+                    if (dist < fightRange) Go(Mode.Fight);
                     break;
 
                 case Mode.Fight:
                     if (oppKO) { Go(Mode.Grab); break; }
-                    if (dist > punchRange + 0.4f) { Go(Mode.Approach); break; }
+                    if (dist > fightRange + 0.35f) { Go(Mode.Approach); break; }
                     input.move = dist > keepDist ? toOpp * 0.6f : toOpp * pressMove;
                     if (strafeMove > 0f)
                     {
