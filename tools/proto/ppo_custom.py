@@ -724,6 +724,8 @@ def main():
                     help="Win rate mapped to wall_scale=1.0 when --wall-mode=win")
     ap.add_argument("--win-ema-alpha", type=float, default=0.25)
     ap.add_argument("--summary-freq", type=int, default=20000)
+    ap.add_argument("--save-every", type=int, default=0,
+                    help="Save periodic checkpoints every N steps (0=only final)")
     ap.add_argument("--verify-only", action="store_true")
     args = ap.parse_args()
 
@@ -794,9 +796,21 @@ def main():
     global_steps = 0
     collected_transitions = 0
     next_summary = args.summary_freq
+    next_save = args.save_every if args.save_every > 0 else 0
     t_start = time.time()
     last_log_t = t_start
     last_log_steps = 0
+
+    def save_ckpt(path):
+        torch.save({
+            "backbone": args.backbone,
+            "separate_critic": bool(args.separate_critic),
+            "d_model": args.d_model,
+            "goalObs": args.goalObs,
+            "model": model.state_dict(),
+            "obs_rms": obs_rms.state_dict(),
+            "steps": global_steps,
+        }, path)
 
     def ensure_slot(key):
         if key not in slot_state:
@@ -1124,17 +1138,15 @@ def main():
                 flush_summary()
                 next_summary += args.summary_freq
 
+            if next_save > 0 and global_steps >= next_save:
+                mid_path = os.path.join(args.results_dir, args.run_id, f"ProtoFighter_{next_save}.pt")
+                save_ckpt(mid_path)
+                print(f"[CustomPPO] Checkpoint saved -> {mid_path}", flush=True)
+                next_save += args.save_every
+
         # Save final checkpoint
         ckpt_path = os.path.join(args.results_dir, args.run_id, "ProtoFighter.pt")
-        torch.save({
-            "backbone": args.backbone,
-            "separate_critic": bool(args.separate_critic),
-            "d_model": args.d_model,
-            "goalObs": args.goalObs,
-            "model": model.state_dict(),
-            "obs_rms": obs_rms.state_dict(),
-            "steps": global_steps,
-        }, ckpt_path)
+        save_ckpt(ckpt_path)
         print(f"[CustomPPO] DONE {args.run_id} -> saved {ckpt_path}", flush=True)
     finally:
         for c in conns:
