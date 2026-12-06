@@ -261,31 +261,52 @@ class DeepMambaBackbone(nn.Module):
         return torch.stack(outs, dim=1)
 
 
+def make_backbone(backbone_name: str, obs_dim=OBS_DIM, d_model=256):
+    if backbone_name == "mlp":
+        return MLPBackbone(obs_dim, d_model)
+    if backbone_name == "deep_lstm":
+        return DeepResidualLNLSTM(obs_dim, d_model, num_layers=3)
+    if backbone_name == "deep_mamba":
+        return DeepMambaBackbone(obs_dim, d_model, num_layers=4, d_state=16, d_conv=4, expand=2)
+    raise ValueError(f"Unknown backbone: {backbone_name}")
+
+
 class ProtoActorCritic(nn.Module):
-    def __init__(self, backbone_name: str, obs_dim=OBS_DIM, d_model=256):
+    def __init__(self, backbone_name: str, obs_dim=OBS_DIM, d_model=256, separate_critic=False):
         super().__init__()
         self.backbone_name = backbone_name
-        if backbone_name == "mlp":
-            self.backbone = MLPBackbone(obs_dim, d_model)
-        elif backbone_name == "deep_lstm":
-            self.backbone = DeepResidualLNLSTM(obs_dim, d_model, num_layers=3)
-        elif backbone_name == "deep_mamba":
-            self.backbone = DeepMambaBackbone(obs_dim, d_model, num_layers=4, d_state=16, d_conv=4, expand=2)
-        else:
-            raise ValueError(f"Unknown backbone: {backbone_name}")
+        self.separate_critic = separate_critic
+        self.backbone = make_backbone(backbone_name, obs_dim, d_model)
+        self.critic_backbone = make_backbone(backbone_name, obs_dim, d_model) if separate_critic else None
         self.actor = ortho_init(nn.Linear(d_model, sum(ACTION_BRANCHES)), gain=0.01)
         self.critic = ortho_init(nn.Linear(d_model, 1), gain=1.0)
 
     def init_state(self, batch, device):
-        return self.backbone.init_state(batch, device)
+        a_st = self.backbone.init_state(batch, device)
+        if not self.separate_critic:
+            return a_st
+        c_st = self.critic_backbone.init_state(batch, device)
+        return torch.cat([a_st, c_st], dim=1)
 
     def reset_state(self, state, done_mask):
-        return self.backbone.reset_state(state, done_mask)
+        if not self.separate_critic:
+            return self.backbone.reset_state(state, done_mask)
+        half = state.shape[1] // 2
+        a_st = self.backbone.reset_state(state[:, :half], done_mask)
+        c_st = self.critic_backbone.reset_state(state[:, half:], done_mask)
+        return torch.cat([a_st, c_st], dim=1)
 
     def act_step(self, obs, state, deterministic=False):
-        feat, next_state = self.backbone.forward_step(obs, state)
+        if not self.separate_critic:
+            feat, next_state = self.backbone.forward_step(obs, state)
+            c_feat = feat
+        else:
+            half = state.shape[1] // 2
+            feat, a_next = self.backbone.forward_step(obs, state[:, :half])
+            c_feat, c_next = self.critic_backbone.forward_step(obs, state[:, half:])
+            next_state = torch.cat([a_next, c_next], dim=1)
         logits = self.actor(feat)
-        value = self.critic(feat).squeeze(-1)
+        value = self.critic(c_feat).squeeze(-1)
         splits = torch.split(logits, ACTION_BRANCHES, dim=-1)
         acts, logps = [], []
         for sp in splits:
@@ -296,10 +317,15 @@ class ProtoActorCritic(nn.Module):
         return torch.stack(acts, dim=-1), torch.stack(logps, dim=-1).sum(dim=-1), value, next_state
 
     def evaluate_seq(self, obs_seq, act_seq, dones_seq, init_state):
-        # obs_seq: [B, T, obs_dim], act_seq: [B, T, 6], dones_seq: [B, T]
-        feat = self.backbone.forward_seq(obs_seq, dones_seq, init_state)
+        if not self.separate_critic:
+            feat = self.backbone.forward_seq(obs_seq, dones_seq, init_state)
+            c_feat = feat
+        else:
+            half = init_state.shape[1] // 2
+            feat = self.backbone.forward_seq(obs_seq, dones_seq, init_state[:, :half])
+            c_feat = self.critic_backbone.forward_seq(obs_seq, dones_seq, init_state[:, half:])
         logits = self.actor(feat)
-        values = self.critic(feat).squeeze(-1)
+        values = self.critic(c_feat).squeeze(-1)
         splits = torch.split(logits, ACTION_BRANCHES, dim=-1)
         logps, ents = [], []
         for k, sp in enumerate(splits):
@@ -370,28 +396,30 @@ def unity_worker(conn, env_path, port, seed, extra_args, time_scale):
 # ───────────────────────── Self-Test (Train/Infer Equivalence) ─────────────────────────
 
 def verify_backbones(device):
-    for name in ["mlp", "deep_lstm", "deep_mamba"]:
-        m = ProtoActorCritic(name).to(device)
-        m.eval()
-        B, T = 4, 16
-        x = torch.randn(B, T, OBS_DIM, device=device)
-        dones = torch.zeros(B, T, device=device)
-        dones[0, 5] = 1.0
-        dones[2, 11] = 1.0
-        st0 = m.init_state(B, device)
-        with torch.no_grad():
-            seq_feat = m.backbone.forward_seq(x, dones, st0)
-            st = st0.clone()
-            step_feats = []
-            for t in range(T):
-                st = m.reset_state(st, dones[:, t])
-                f, st = m.backbone.forward_step(x[:, t], st)
-                step_feats.append(f)
-            step_feat = torch.stack(step_feats, dim=1)
-        err = (seq_feat - step_feat).abs().max().item()
-        n_params = sum(p.numel() for p in m.parameters())
-        print(f"[Verify] {name:10s}: params={n_params/1e6:.2f}M ({n_params*4/1e6:.1f}MB) max_step_vs_seq_err={err:.2e}")
-        assert err < 1e-4, f"Mismatch in {name}: {err}"
+    for sep in [False, True]:
+        for name in ["mlp", "deep_lstm", "deep_mamba"]:
+            m = ProtoActorCritic(name, separate_critic=sep).to(device)
+            m.eval()
+            B, T = 4, 16
+            x = torch.randn(B, T, OBS_DIM, device=device)
+            dones = torch.zeros(B, T, device=device)
+            dones[0, 5] = 1.0
+            dones[2, 11] = 1.0
+            st0 = m.init_state(B, device)
+            acts = torch.zeros(B, T, len(ACTION_BRANCHES), dtype=torch.long, device=device)
+            with torch.no_grad():
+                seq_lp, _, seq_v = m.evaluate_seq(x, acts, dones, st0)
+                st = st0.clone()
+                step_vs = []
+                for t in range(T):
+                    st = m.reset_state(st, dones[:, t])
+                    _, _, v, st = m.act_step(x[:, t], st, deterministic=True)
+                    step_vs.append(v)
+                step_v = torch.stack(step_vs, dim=1)
+            err = (seq_v - step_v).abs().max().item()
+            n_params = sum(p.numel() for p in m.parameters())
+            print(f"[Verify] {name:10s} sep={int(sep)}: params={n_params/1e6:.2f}M ({n_params*4/1e6:.1f}MB) max_v_err={err:.2e}")
+            assert err < 1e-4, f"Mismatch in {name} sep={sep}: {err}"
 
 
 # ───────────────────────── Main PPO Training Loop ─────────────────────────
@@ -421,6 +449,8 @@ def main():
     ap.add_argument("--gae-lambda", type=float, default=0.95)
     ap.add_argument("--clip-eps", type=float, default=0.2)
     ap.add_argument("--d-model", type=int, default=256)
+    ap.add_argument("--separate-critic", type=int, default=0)
+    ap.add_argument("--beta-schedule", choices=["linear", "constant"], default="linear")
     ap.add_argument("--summary-freq", type=int, default=20000)
     ap.add_argument("--verify-only", action="store_true")
     args = ap.parse_args()
@@ -437,9 +467,9 @@ def main():
     os.makedirs(run_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=run_dir)
 
-    model = ProtoActorCritic(args.backbone, OBS_DIM, args.d_model).to(device)
+    model = ProtoActorCritic(args.backbone, OBS_DIM, args.d_model, separate_critic=bool(args.separate_critic)).to(device)
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"[CustomPPO] run={args.run_id} backbone={args.backbone} params={n_params/1e6:.2f}M ({n_params*4/1e6:.1f}MB) wallCur={args.wallCur} goalObs={args.goalObs} pbrs={args.pbrs} device={device}", flush=True)
+    print(f"[CustomPPO] run={args.run_id} backbone={args.backbone} sepCritic={args.separate_critic} betaSched={args.beta_schedule} params={n_params/1e6:.2f}M ({n_params*4/1e6:.1f}MB) wallCur={args.wallCur} goalObs={args.goalObs} pbrs={args.pbrs} device={device}", flush=True)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, eps=1e-5)
     obs_rms = RunningMeanStd((OBS_DIM,))
 
@@ -665,8 +695,10 @@ def main():
                 collected_transitions = 0
 
                 if seq_obs:
-                    # Linear LR decay
-                    frac = max(0.05, 1.0 - global_steps / float(args.max_steps))
+                    # Linear LR & Beta decay
+                    prog = min(1.0, global_steps / float(args.max_steps))
+                    frac = max(0.05, 1.0 - prog)
+                    cur_beta = args.beta * (1.0 - prog) if args.beta_schedule == "linear" else args.beta
                     for pg in optimizer.param_groups:
                         pg["lr"] = args.lr * frac
 
@@ -704,7 +736,7 @@ def main():
                             v_clip = T_val[mb] + torch.clamp(new_val - T_val[mb], -args.clip_eps, args.clip_eps)
                             v_loss = 0.5 * (torch.max((new_val - T_ret[mb]).pow(2), (v_clip - T_ret[mb]).pow(2)) * m).sum() / denom
                             ent_mean = (ent * m).sum() / denom
-                            loss = pg_loss + 0.5 * v_loss - args.beta * ent_mean
+                            loss = pg_loss + 0.5 * v_loss - cur_beta * ent_mean
 
                             optimizer.zero_grad()
                             loss.backward()
@@ -716,6 +748,7 @@ def main():
                     writer.add_scalar("Losses/Policy Loss", pl_sum / n_mb, global_steps)
                     writer.add_scalar("Losses/Value Loss", vl_sum / n_mb, global_steps)
                     writer.add_scalar("Policy/Entropy", ent_sum / n_mb, global_steps)
+                    writer.add_scalar("Policy/Beta", cur_beta, global_steps)
                     writer.add_scalar("Policy/Learning Rate", args.lr * frac, global_steps)
 
             # Receive next worker observations
@@ -732,6 +765,7 @@ def main():
         ckpt_path = os.path.join(args.results_dir, args.run_id, "ProtoFighter.pt")
         torch.save({
             "backbone": args.backbone,
+            "separate_critic": bool(args.separate_critic),
             "d_model": args.d_model,
             "goalObs": args.goalObs,
             "model": model.state_dict(),
