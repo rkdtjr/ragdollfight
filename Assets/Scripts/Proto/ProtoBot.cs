@@ -57,9 +57,13 @@ namespace RagdollFight.Proto
         void Go(Mode m) { mode = m; modeTime = 0f; if (m == Mode.Grab) grabCommitted = false; }
 
         /// <summary>내 위치에서 가장 가까운 가장자리까지 남은 거리</summary>
-        float EdgeDist(Vector3 p) { p -= center; p.y = 0f; return radius - p.magnitude; }
+        /// <summary>경기장 모양이 원이 아닐 때: 가장자리까지 거리, 가장 가까운 가장자리 쪽 방향 (null = 원 center·radius)</summary>
+        public System.Func<Vector3, float> edgeDistFn;
+        public System.Func<Vector3, Vector2> outwardFn;
 
-        Vector2 Outward(Vector3 p) => XZ(p - center);
+        float EdgeDist(Vector3 p) { if (edgeDistFn != null) return edgeDistFn(p); p -= center; p.y = 0f; return radius - p.magnitude; }
+
+        Vector2 Outward(Vector3 p) => outwardFn != null ? outwardFn(p) : XZ(p - center);
 
         public ProtoInput Tick(float dt)
         {

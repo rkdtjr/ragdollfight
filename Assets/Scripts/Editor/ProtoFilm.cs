@@ -142,6 +142,105 @@ namespace RagdollFight.EditorTools
         /// -executeMethod RagdollFight.EditorTools.ProtoFilm.RunShow -filmOut DIR [-protoBody chunky] [-protoSet "a=1;b=2"] [-filmCam side|front]
         /// </summary>
         /// <summary>
+        /// 외형 근접 확인: 1명, 자세 4개 (서기·오른손 펀치 타격·만세·왼손 뻗기) × 카메라 3개 (정면·3/4·옆) → 한 장 PNG (-filmOut 파일 경로)
+        /// </summary>
+        public static void RunPortrait()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string outPng = "portrait.png";
+            var shape = BodyShape.Chunky;
+            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == "-filmOut") outPng = args[i + 1];
+                if (args[i] == "-protoSet")
+                    foreach (var kv in args[i + 1].Split(';'))
+                    {
+                        var parts = kv.Split('=');
+                        if (parts.Length != 2) continue;
+                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
+                        if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
+                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                    }
+            }
+            var prevMode = Physics.simulationMode;
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Physics.simulationMode = SimulationMode.Script;
+            Physics.defaultSolverIterations = 12;
+            Physics.defaultSolverVelocityIterations = 4;
+            try
+            {
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                floor.transform.localScale = new Vector3(20f, 1f, 20f);
+                floor.transform.position = new Vector3(0f, -0.5f, 0f);
+                floor.GetComponent<Renderer>().sharedMaterial = new Material(Shader.Find("Standard")) { color = new Color(0.78f, 0.62f, 0.6f) };
+                var light = new GameObject("Sun").AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+                light.shadows = LightShadows.Soft;
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(0.5f, 0.5f, 0.55f);
+
+                var rd = Ragdoll.Create("P", Vector3.up * 0.02f, Quaternion.identity, new Color(0.35f, 0.6f, 0.95f), null, shape);
+                var pf = rd.gameObject.AddComponent<ProtoFighter>();
+                foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                pf.Init(rd);
+
+                var cam = new GameObject("Cam").AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.12f, 0.13f, 0.16f);
+                cam.fieldOfView = 35f;
+                const int T = 480;
+                var rt = new RenderTexture(T, T, 24) { antiAliasing = 4 };
+                cam.targetTexture = rt;
+                // 열 = 카메라 (정면, 3/4, 옆), 행 = 자세 (위에서부터 서기·펀치·만세·뻗기)
+                float[] camYaw = { 180f, 140f, 90f };
+                string[] poses = { "idle", "punch", "raise", "reach" };
+                float[] shotT = { 1.4f, 1.62f, 3.3f, 4.6f };
+                var big = new Texture2D(T * 3, T * 4, TextureFormat.RGB24, false);
+                int shot = 0;
+                for (int s = 0; s < 500 && shot < 4; s++)
+                {
+                    float t = s * Dt;
+                    var pi = new ProtoInput { aim = new Vector2(0f, 1f) };
+                    if (t >= 1.5f && t < 1.57f) pi.handR = true;
+                    if (t >= 2.5f && t < 3.5f) pi.raise = true;
+                    if (t >= 3.8f) pi.handL = true;
+                    pf.Input = pi;
+                    pf.Step(Dt);
+                    Physics.Simulate(Dt);
+                    if (t + 1e-4f >= shotT[shot])
+                    {
+                        RagdollSkin.UpdateAll();
+                        Vector3 look = rd[Part.Chest].position + Vector3.up * 0.1f;
+                        for (int c = 0; c < 3; c++)
+                        {
+                            cam.transform.position = look + Quaternion.Euler(10f, camYaw[c], 0f) * new Vector3(0f, 0f, -2.6f);
+                            cam.transform.LookAt(look);
+                            cam.Render();
+                            RenderTexture.active = rt;
+                            big.ReadPixels(new Rect(0, 0, T, T), c * T, (3 - shot) * T);
+                        }
+                        Debug.Log($"[Film] portrait {poses[shot]} t={t:F2} phaseR={pf.PhaseR} phaseL={pf.PhaseL}");
+                        shot++;
+                    }
+                }
+                big.Apply();
+                RenderTexture.active = null;
+                File.WriteAllBytes(outPng, big.EncodeToPNG());
+                Debug.Log($"[Film] portrait saved {outPng}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[Film] EXCEPTION " + e);
+            }
+            finally
+            {
+                Physics.simulationMode = prevMode;
+            }
+        }
+
+        /// <summary>
         /// 기립 장면: 4명 (방향 0/90/180/270°)을 1초에 가슴 앞으로 160 N·s 밀고 5초 촬영. -getupInput none|punch|move
         /// 고정 카메라 (옆·약간 위), 각 선수 위에 번호
         /// </summary>
@@ -719,6 +818,187 @@ namespace RagdollFight.EditorTools
             {
                 Physics.simulationMode = prevMode;
             }
+        }
+
+        /// <summary>
+        /// 참고 영상 옥상 장면과 같은 상황: 직사각형 옥상 (6 × 5 m, 둘레 낮은 담 0.35 m, 뒤쪽 난간 1 m), 바깥은 낭떠러지.
+        /// 1:1 룰 봇 (펀치 간격 0.15~0.25 s). 카메라: 남쪽 위 55°에서 두 선수 중점 추적. 떨어지면 1.5 s 뒤 다음 판.
+        /// -executeMethod RagdollFight.EditorTools.ProtoFilm.RunRooftop -filmOut DIR -filmSeconds 40 -filmSeed 0 [-protoSet] [-botSet]
+        /// </summary>
+        public static void RunRooftop()
+        {
+            string outDir = "film"; float seconds = 40f; int seed = 0;
+            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var botSets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, float)>();
+            var args = Environment.GetCommandLineArgs();
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == "-filmOut") outDir = args[i + 1];
+                if (args[i] == "-filmSeconds") seconds = float.Parse(args[i + 1], inv);
+                if (args[i] == "-filmSeed") seed = int.Parse(args[i + 1]);
+                if (args[i] == "-protoSet")
+                    foreach (var kv in args[i + 1].Split(';'))
+                    {
+                        var parts = kv.Split('='); if (parts.Length != 2) continue;
+                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim()); if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
+                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], inv)));
+                    }
+                if (args[i] == "-botSet")
+                    foreach (var kv in args[i + 1].Split(';'))
+                    {
+                        var parts = kv.Split('='); if (parts.Length != 2) continue;
+                        var fi = typeof(ProtoBot).GetField(parts[0].Trim()); if (fi == null) { Debug.Log("[Film] unknown bot field " + parts[0]); continue; }
+                        botSets.Add((fi, float.Parse(parts[1], inv)));
+                    }
+            }
+            Directory.CreateDirectory(outDir);
+            var prevMode = Physics.simulationMode;
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Physics.simulationMode = SimulationMode.Script;
+            Physics.defaultSolverIterations = 12;
+            Physics.defaultSolverVelocityIterations = 4;
+            try
+            {
+                const float HX = 3f, HZ = 2.5f, wallH = 0.35f, wallT = 0.25f, railH = 1.0f;
+                var light = new GameObject("Sun").AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.transform.rotation = Quaternion.Euler(55f, -30f, 0f);
+                light.shadows = LightShadows.Soft;
+                RenderSettings.ambientLight = new Color(0.55f, 0.5f, 0.52f);
+
+                Material Mat(Color c) { var m = new Material(Shader.Find("Standard")); m.color = c; return m; }
+                var physMat = new PhysicsMaterial("Roof") { dynamicFriction = 0.6f, staticFriction = 0.6f };
+                var scene = new GameObject("Rooftop").transform;
+                GameObject Box(string n, Vector3 c, Vector3 size, Material m)
+                {
+                    var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    g.name = n; g.transform.SetParent(scene, false);
+                    g.transform.position = c; g.transform.localScale = size;
+                    g.GetComponent<Renderer>().sharedMaterial = m;
+                    g.GetComponent<Collider>().sharedMaterial = physMat;
+                    return g;
+                }
+                var roofM = Mat(new Color(0.42f, 0.38f, 0.40f)); var brickM = Mat(new Color(0.85f, 0.68f, 0.52f)); var railM = Mat(new Color(0.6f, 0.62f, 0.65f));
+                Box("Roof", new Vector3(0f, -1.6f, 0f), new Vector3(2f * HX, 3f, 2f * HZ), brickM);
+                Box("RoofTop", new Vector3(0f, -0.05f, 0f), new Vector3(2f * HX - 0.02f, 0.1f, 2f * HZ - 0.02f), roofM);
+                // 낮은 담: 남·동·서
+                Box("WallS", new Vector3(0f, wallH / 2f, -HZ + wallT / 2f), new Vector3(2f * HX, wallH, wallT), brickM);
+                Box("WallE", new Vector3(HX - wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM);
+                Box("WallW", new Vector3(-HX + wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM);
+                // 북쪽 난간: 기둥 + 가로대 2개
+                for (float x = -HX + 0.1f; x <= HX; x += 1f) Box("Post", new Vector3(x, railH / 2f, HZ - 0.08f), new Vector3(0.08f, railH, 0.08f), railM);
+                Box("RailTop", new Vector3(0f, railH, HZ - 0.08f), new Vector3(2f * HX, 0.07f, 0.07f), railM);
+                Box("RailMid", new Vector3(0f, 0.55f, HZ - 0.08f), new Vector3(2f * HX, 0.06f, 0.06f), railM);
+                // 바닥 아래 먼 땅 (배경)
+                var ground = Box("Street", new Vector3(0f, -12f, 0f), new Vector3(60f, 1f, 60f), Mat(new Color(0.9f, 0.82f, 0.86f)));
+
+                float EdgeDist(Vector3 p) => Mathf.Min(HX - Mathf.Abs(p.x), HZ - Mathf.Abs(p.z));
+                Vector2 Outward(Vector3 p) => HX - Mathf.Abs(p.x) < HZ - Mathf.Abs(p.z) ? new Vector2(Mathf.Sign(p.x), 0f) : new Vector2(0f, Mathf.Sign(p.z));
+
+                var cam = new GameObject("Cam").AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.93f, 0.85f, 0.88f);
+                cam.fieldOfView = 40f;
+                const int W = 1280, H = 720;
+                var rt = new RenderTexture(W, H, 24) { antiAliasing = 4 };
+                cam.targetTexture = rt;
+                var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
+
+                Color cA = new Color(0.35f, 0.85f, 0.8f), cB = new Color(0.98f, 0.6f, 0.25f);
+                Transform root = null; ProtoFighter A = null, B = null; ProtoBot botA = null, botB = null;
+                int round = 0;
+                void NewRound()
+                {
+                    if (root != null) UnityEngine.Object.DestroyImmediate(root.gameObject);
+                    root = new GameObject("Round").transform;
+                    ProtoFighter Make(string n, Vector3 pos, float yaw, Color c)
+                    {
+                        var rd = Ragdoll.Create(n, pos, Quaternion.Euler(0f, yaw, 0f), c, root, BodyShape.Chunky);
+                        var pf = rd.gameObject.AddComponent<ProtoFighter>();
+                        foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                        pf.Init(rd);
+                        return pf;
+                    }
+                    A = Make("A", new Vector3(-1.0f, 0.02f, 0.3f), 90f, cA);
+                    B = Make("B", new Vector3(1.0f, 0.02f, 0.3f), -90f, cB);
+                    A.Opponent = B; B.Opponent = A;
+                    botA = new ProtoBot(A, B, Vector3.zero, HZ, seed * 1000 + round * 2 + 1);
+                    botB = new ProtoBot(B, A, Vector3.zero, HZ, seed * 1000 + round * 2 + 2);
+                    foreach (var bt in new[] { botA, botB })
+                    {
+                        bt.punchIntervalMin = 0.15f; bt.punchIntervalMax = 0.25f;
+                        bt.edgeDistFn = EdgeDist; bt.outwardFn = Outward;
+                        foreach (var (fi, v) in botSets) fi.SetValue(bt, v);
+                    }
+                    round++;
+                }
+                NewRound();
+
+                int steps = Mathf.RoundToInt(seconds / Dt), frame = 0;
+                float outTimer = -1f; Vector3 mid0 = Vector3.zero;
+                var log = new System.Text.StringBuilder();
+                string prevA = "", prevB = "";
+                // 자세 통계 (둘 다 KO 아니고 서 있을 때): 가슴 기울기 평균, 30° 넘는 비율, 골반 높이, 거리
+                double sumTilt = 0, sumHip = 0, sumDist = 0, sumHipTilt = 0, sumWaist = 0, sumLean = 0; int nPose = 0, nOver30 = 0, nOver50 = 0, nDown = 0, nAll = 0;
+                // 상대 움직임 (둘 다 서 있을 때): 두 선수 축 회전 속도, 거리 평균·표준편차, 골반 수평 속도
+                double sumRot = 0, sumD = 0, sumD2 = 0, sumV = 0; int nRel = 0; float prevAx = float.NaN;
+                for (int s = 0; s < steps; s++)
+                {
+                    if (A.State != BodyState.KO && B.State != BodyState.KO && outTimer < 0f)
+                        foreach (var f in new[] { A, B })
+                        {
+                            nAll++;
+                            if (f.IsDown || f.GetUpWeight > 0.3f) { nDown++; continue; }
+                            float tl = f.Tilt; sumTilt += tl; nPose++;
+                            if (tl > 30f) nOver30++; if (tl > 50f) nOver50++;
+                            sumHip += f.Body[Part.Hips].position.y;
+                            sumHipTilt += Vector3.Angle(f.Body[Part.Hips].transform.up, Vector3.up);
+                            sumWaist += Vector3.Angle(f.Body[Part.Chest].transform.up, f.Body[Part.Hips].transform.up);
+                            sumLean += Mathf.Atan(f.LeanTan.magnitude) * Mathf.Rad2Deg;
+                            Vector3 dd = A.Body[Part.Hips].position - B.Body[Part.Hips].position; dd.y = 0f; sumDist += dd.magnitude;
+                        }
+                    {
+                        bool up = A.State != BodyState.KO && B.State != BodyState.KO && outTimer < 0f && !A.IsDown && !B.IsDown && A.GetUpWeight < 0.3f && B.GetUpWeight < 0.3f;
+                        Vector3 ab = B.Body[Part.Hips].position - A.Body[Part.Hips].position; ab.y = 0f;
+                        float ax = Mathf.Atan2(ab.x, ab.z) * Mathf.Rad2Deg;
+                        if (up && !float.IsNaN(prevAx))
+                        {
+                            sumRot += Mathf.Abs(Mathf.DeltaAngle(prevAx, ax)) / Dt; float dm = ab.magnitude; sumD += dm; sumD2 += dm * dm;
+                            Vector3 va = A.Body[Part.Hips].linearVelocity, vb = B.Body[Part.Hips].linearVelocity; va.y = 0f; vb.y = 0f;
+                            sumV += (va.magnitude + vb.magnitude) * 0.5f; nRel++;
+                        }
+                        prevAx = up ? ax : float.NaN;
+                    }
+                    A.Input = botA.Tick(Dt); B.Input = botB.Tick(Dt);
+                    A.Step(Dt); B.Step(Dt);
+                    Physics.Simulate(Dt);
+                    string mA = A.State == BodyState.KO ? "KO" : botA.mode.ToString(), mB = B.State == BodyState.KO ? "KO" : botB.mode.ToString();
+                    if (mA != prevA || mB != prevB) { log.Append($"\n t={s * Dt:F2} r{round} A:{mA} B:{mB}"); prevA = mA; prevB = mB; }
+                    bool outA = A.Body[Part.Hips].position.y < -1.5f, outB = B.Body[Part.Hips].position.y < -1.5f;
+                    if (outTimer < 0f && (outA || outB)) { outTimer = 1.5f; log.Append($"\n t={s * Dt:F2} FALL A={outA} B={outB}"); }
+                    if (outTimer >= 0f) { outTimer -= Dt; if (outTimer < 0f) NewRound(); }
+
+                    Vector3 mid = (A.Com() + B.Com()) * 0.5f; mid.y = Mathf.Max(mid.y, 0.4f);
+                    mid0 = s == 0 ? mid : Vector3.Lerp(mid0, mid, 0.04f);
+                    cam.transform.position = mid0 + Quaternion.Euler(55f, 0f, 0f) * new Vector3(0f, 0f, -7.5f);
+                    cam.transform.LookAt(mid0);
+                    if (s % 4 == 0)
+                    {
+                        RagdollSkin.UpdateAll();
+                        cam.Render();
+                        RenderTexture.active = rt;
+                        tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+                        tex.Apply();
+                        File.WriteAllBytes(Path.Combine(outDir, $"f{frame:D4}.png"), tex.EncodeToPNG());
+                        frame++;
+                    }
+                }
+                RenderTexture.active = null;
+                Debug.Log($"[Film] rooftop frames={frame} rounds={round} down {100f * nDown / Mathf.Max(1, nAll):F0}% | standing pose: tilt mean {sumTilt / Mathf.Max(1, nPose):F1} >30° {100f * nOver30 / Mathf.Max(1, nPose):F0}% >50° {100f * nOver50 / Mathf.Max(1, nPose):F0}% hipY {sumHip / Mathf.Max(1, nPose):F2} hipTilt {sumHipTilt / Mathf.Max(1, nPose):F1} waist {sumWaist / Mathf.Max(1, nPose):F1} leanTarget {sumLean / Mathf.Max(1, nPose):F1} dist {sumDist / Mathf.Max(1, nPose):F2} | rel: axisRot {sumRot / Mathf.Max(1, nRel):F0}°/s distSD/mean {System.Math.Sqrt(System.Math.Max(0, sumD2 / Mathf.Max(1, nRel) - (sumD / Mathf.Max(1, nRel)) * (sumD / Mathf.Max(1, nRel)))) / (sumD / Mathf.Max(1, nRel)):F2} hipSpeed {sumV / Mathf.Max(1, nRel):F2}{log}");
+            }
+            catch (Exception e) { Debug.LogError("[Film] EXCEPTION " + e); }
+            finally { Physics.simulationMode = prevMode; }
         }
 
         public static void Run()

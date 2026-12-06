@@ -64,6 +64,8 @@ namespace RagdollFight.Proto
 
         [Header("직립 (N·m 단위)")]
         public float uprightKp = 1500f, uprightKd = 200f;
+        [Tooltip("직립 torque 상한 배율 (상한 = 지지력 × 지지 영역 반폭 × 이 값). 1 = 발로 낼 수 있는 만큼만")]
+        public float uprightCapScale = 1f;
 
         [Header("관절")]
         [Tooltip("관절 torque 상한 배율 (근력). 상한은 drive 배율과 무관한 고정값 → 빠르게 움직여도 막혔을 때 미는 힘은 근력 한도")]
@@ -141,8 +143,10 @@ namespace RagdollFight.Proto
         [Header("KO")]
         [Tooltip("머리 충격 = 머리 질량 × 한 스텝 속도 변화 (N·s). Collision.impulse는 speculative contact에서 0으로 나와 쓰지 않음")]
         public float koImpulseMin = 0.4f;
+        [Tooltip("상대를 잡고 있는 동안 받는 피해 배율 (잡기 = 무방비). 1 = 없음")]
+        public float gripHitMult = 3f;
         [Tooltip("한 대 누적 = (충격량 − koImpulseMin) / 이값. 10 = 보통 펀치(3.2 N·s) 한 대에 0.28, 측정 7~9대에 KO (Gang Beasts 플레이어 보고 '센 머리 펀치 연속 10대' 참고)")]
-        public float koImpulseScale = 10f;
+        public float koImpulseScale = 15f;
         public float concussionDecay = 0.05f;
         [Tooltip("KO 시간 = 기본 + 횟수당 추가 (상한). 첫 KO는 몇 초, 반복될수록 길게 (플레이어 보고 참고)")]
         public float koBaseTime = 3.0f, koPerCount = 1.5f, koMaxTime = 8.0f;
@@ -193,7 +197,7 @@ namespace RagdollFight.Proto
         /// <summary>직전 스텝 직립 torque 요구량 / 상한 (1 이상 = 포화)</summary>
         public float TiltSaturation { get; private set; }
         public float SimTime;
-        public int KoCount, FallCount, GetUpCount, PunchCount, CleanHitsTaken, ForcedReleases, GripBreaks;
+        public int KoCount, FallCount, GetUpCount, PunchCount, CleanHitsTaken, ForcedReleases, GripBreaks, PunchSuppressed;
         public float LastKoDuration, LastGetUpDuration;
         public float TimeDown, TimeKO;
         public readonly List<HeadHit> HeadHits = new List<HeadHit>();
@@ -267,7 +271,7 @@ namespace RagdollFight.Proto
         [Tooltip("바닥 짚기 목표: 어깨 아래에서 앞 (facing) · 바깥으로 (m)")]
         public float pushReachFwd = 0.15f, pushReachOut = 0.1f;
         [Tooltip("내린 팔: 어깨 앞 각도 · 바깥 벌림 · 팔꿈치 굽힘 (deg) · 근력 배율")]
-        public float downShoulderDeg = 8f, downOutDeg = 10f, downElbowDeg = 15f, downStrength = 0.35f;
+        public float downShoulderDeg = 8f, downOutDeg = 22f, downElbowDeg = 15f, downStrength = 0.35f;
         [Tooltip("펀치 팔 IK: 목표가 팔 길이보다 가까우면 팔꿈치를 굽혀 주먹이 목표점으로 곧게 (짧은 잽). false = 편 팔을 목표 방향으로 돌림")]
         public bool punchArmIK = true;
         [Tooltip("IK 목표를 목표 부위 중심보다 이만큼 더 안쪽으로 (m, 주먹이 닿고도 밀어 넣도록)")]
@@ -276,6 +280,9 @@ namespace RagdollFight.Proto
         public float breatheDeg = 3f, breatheHz = 1.3f;
         [Tooltip("펀치: 준비 때 주먹을 끌어당기는 팔꿈치 각 · 상체 비틀기 (준비/타격)")]
         public float punchPullElbowDeg = 135f, punchTwistBackDeg = 18f, punchTwistDeg = 32f;
+        [Tooltip("수평 펀치: 준비 때 위팔을 옆으로 어깨 높이까지 들고 (앞쪽 각도 hookFwdDeg) 팔꿈치를 hookElbowDeg 접어 ㄱ자, 타격은 팔꿈치를 바깥에 둔 채 수평면에서 펴서 목표로")]
+        public bool punchHorizontal = false;
+        public float hookFwdDeg = 20f, hookElbowDeg = 100f, hookUpDeg = 0f;
         [Tooltip("펀치 타격 때 항상 몸을 실음: 앞으로 숙임 (도) · 전진 속도 (m/s, 지면 마찰력으로만)")]
         public float punchCommitLeanDeg = 6f, punchStepSpeed = 1.4f;
         [Tooltip("헛친 펀치: 타격 끝까지 아무것도 안 맞으면 이 시간 동안 숙임·전진 유지 (앞으로 쏠림)")]
@@ -850,7 +857,7 @@ namespace RagdollFight.Proto
                 float fade = Mathf.Clamp01(1f - (off.magnitude - sEff) / sEff);
                 // 무게중심이 발 지지 영역을 벗어난 만큼 짚기·디딤(손·무릎·한 발 내딛기)의 지렛대로 넘어감 (getUpLever 대리)
                 float pushW = Mathf.Max(GetUpWeight, 1f - fade);
-                float tiltCap = SupportN * Mathf.Max(sEff * fade, getUpLever * pushW);
+                float tiltCap = SupportN * Mathf.Max(sEff * fade, getUpLever * pushW) * uprightCapScale;
                 float yawCap = mu * SupportN * yawRadius;
                 TiltSaturation = tiltCap > 1e-3f ? tauTilt.magnitude / tiltCap : 99f;
                 tauTilt = Vector3.ClampMagnitude(tauTilt, tiltCap);
@@ -1070,6 +1077,8 @@ namespace RagdollFight.Proto
             if (State == BodyState.KO || hitCooldown > 0f) return;
             if (impulse <= koImpulseMin) return;
             float mult = protectTimer > 0f ? 1f - protectTimer / protectTime : 1f;
+            // 잡고 있는 동안 (손이 묶여 막을 수 없음) 피해 배율
+            if (GripCount > 0) mult *= gripHitMult;
             Concussion += (impulse - koImpulseMin) / koImpulseScale * mult;
             hitCooldown = 0.1f;
             CleanHitsTaken++;
@@ -1151,7 +1160,8 @@ namespace RagdollFight.Proto
             }
             if (best > 0f)
             {
-                if (bestH.attacker != null) lastDamageBy[(bestH.attacker, bestH.by)] = SimTime;
+                // 피해 기준을 넘은 접촉만 그 펀치를 소모 (살짝 먼저 닿은 접촉이 뒤따르는 본타를 지우지 않게)
+                if (bestH.attacker != null && best > koImpulseMin) lastDamageBy[(bestH.attacker, bestH.by)] = SimTime;
                 TakeHeadHit(best);
             }
         }
@@ -1210,7 +1220,9 @@ namespace RagdollFight.Proto
 
             bool edge = pressed && !h.prev;
             h.prev = pressed;
-            if (edge && noPunchWhileDown && animLayer && (IsDown || GetUpWeight > 0.3f)) edge = false;
+            // 상대에게 잡혀 있으면 (들려서 누운 자세여도) 펀치 허용: 잡힌 쪽의 반격 수단
+            bool heldByOpp = Opponent != null && Opponent.IsGripping(this);
+            if (edge && noPunchWhileDown && animLayer && !heldByOpp && (IsDown || GetUpWeight > 0.3f)) { edge = false; PunchSuppressed++; }
             if (edge)
             {
                 Release(h);
@@ -1288,13 +1300,23 @@ namespace RagdollFight.Proto
                 switch (h.phase)
                 {
                     case HandPhase.Windup:
+                        if (punchHorizontal)
+                        {
+                            Vector3 fw = Flat(facing).normalized, outW = Vector3.Cross(Vector3.up, fw) * side;
+                            Vector3 d = Quaternion.AngleAxis(-side * hookFwdDeg, Vector3.up) * outW;
+                            d = (d + Vector3.up * Mathf.Tan(hookUpDeg * Mathf.Deg2Rad)).normalized;
+                            DriveUpperHinge(h, d, fw, punchStrength * armScale, 1f);
+                            Drive(h.lower, Quaternion.Euler(-hookElbowDeg, 0f, 0f), punchStrength * armScale);
+                            return side * punchTwistBackDeg;
+                        }
                         // 주먹을 가슴 쪽으로 끌어당기고 어깨를 뒤로 (상체 비틀기)
                         Drive(h.upper, Quaternion.Euler(-guardShoulderDeg * 0.5f, 0f, side * guardOutDeg), punchStrength * armScale);
                         Drive(h.lower, Quaternion.Euler(-punchPullElbowDeg, 0f, 0f), punchStrength * armScale);
                         return side * punchTwistBackDeg;
                     case HandPhase.Strike:
                         // 주먹이 목표점으로 곧게 (가까우면 팔꿈치 굽힌 잽, 멀면 끝까지 뻗음) + 상체를 크게 돌림
-                        if (punchArmIK) StrikeIK(h, punchStrength * armScale, strikeDamperScale);
+                        if (punchHorizontal) StrikeIKHorizontal(h, side, punchStrength * armScale, strikeDamperScale);
+                        else if (punchArmIK) StrikeIK(h, punchStrength * armScale, strikeDamperScale);
                         else AimArm(h, punchStrength * armScale, strikeDamperScale);
                         return -side * punchTwistDeg;
                     case HandPhase.Reach:
@@ -1476,6 +1498,46 @@ namespace RagdollFight.Proto
         {
             DriveUpper(h, (point - Shoulder(h)).normalized, 0f, strength, 1f);
             Drive(h.lower, Quaternion.identity, strength, 1f);
+        }
+
+        /// <summary>
+        /// 위팔을 월드 방향 dir로, 팔꿈치 축은 세로 (아래팔이 수평면에서 접힘). 접히는 쪽 = bendToward 쪽
+        /// </summary>
+        void DriveUpperHinge(Hand h, Vector3 dir, Vector3 bendToward, float strength, float damperScale)
+        {
+            var chestInv = Quaternion.Inverse(Body[Part.Chest].rotation);
+            Vector3 Y = chestInv * (-dir.normalized);
+            Vector3 X = Vector3.ProjectOnPlane(chestInv * Vector3.up, Y);
+            if (X.sqrMagnitude < 1e-4f) X = Vector3.ProjectOnPlane(chestInv * bendToward, Y);
+            X.Normalize();
+            Vector3 Z = Vector3.Cross(X, Y);
+            if (Vector3.Dot(Z, chestInv * bendToward) < 0f) { X = -X; Z = -Z; }
+            Drive(h.upper, Quaternion.LookRotation(Z, Y), strength, damperScale);
+        }
+
+        /// <summary>수평 펀치 타격: 2관절 IK를 수평면에서 (팔꿈치가 바깥으로, 아래팔이 안쪽으로 접힘)</summary>
+        void StrikeIKHorizontal(Hand h, float side, float strength, float damperScale)
+        {
+            Vector3 sh = Shoulder(h);
+            Vector3 dir = ArmTargetDir(h);
+            float d = h.L1 + h.L2;
+            if (h.target != null)
+            {
+                Vector3 center = AimCenter(), aim = InputAimDir();
+                Vector3 tp = h.target.position;
+                Vector3 inputPt = center + aim * (tp - center).magnitude;
+                Vector3 pt = Vector3.Lerp(inputPt, tp, autoAimWeight);
+                d = (pt - sh).magnitude + punchIKThrough;
+            }
+            float L1 = h.L1, L2 = h.L2;
+            d = Mathf.Clamp(d, Mathf.Abs(L1 - L2) + 0.05f, L1 + L2);
+            float alpha = Mathf.Acos(Mathf.Clamp((L1 * L1 + d * d - L2 * L2) / (2f * L1 * d), -1f, 1f)) * Mathf.Rad2Deg;
+            float bend = 180f - Mathf.Acos(Mathf.Clamp((L1 * L1 + L2 * L2 - d * d) / (2f * L1 * L2), -1f, 1f)) * Mathf.Rad2Deg;
+            Vector3 up = Vector3.ProjectOnPlane(Vector3.up, dir).normalized;
+            if (up.sqrMagnitude < 1e-4f) up = Vector3.up;
+            Vector3 upper = Quaternion.AngleAxis(side * alpha, up) * dir;
+            DriveUpperHinge(h, upper, dir, strength, damperScale);
+            Drive(h.lower, Quaternion.Euler(-bend, 0f, 0f), strength, damperScale);
         }
 
         void DriveUpper(Hand h, Vector3 dir, float dropDeg, float strength, float damperScale)

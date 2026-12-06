@@ -63,6 +63,9 @@ namespace RagdollFight
         /// 짧은 다리·큰 몸통·큰 머리·짧은 팔에 큰 주먹(보기만, 질량 1.6 kg). 무게중심이 낮음 (총 42 kg).
         /// 부위·관절 구성은 Human과 같음 (11부위) → 컨트롤러 그대로 사용, 치수만 Shoulder/Arm/Leg 속성으로 전달
         /// </summary>
+        /// <summary>Chunky 어깨 관절 위치 (x 좌우 거리, 높이). 몸통 안쪽에 두어 팔이 몸통 속에서 나오도록 (몸 부위끼리는 충돌 무시)</summary>
+        public static float ChunkyShoulderX = 0.30f, ChunkyShoulderY = 1.06f;
+
         void BuildChunky(Color color)
         {
             var bodyMat = new PhysicsMaterial("RagdollBody") { dynamicFriction = 0.5f, staticFriction = 0.5f, bounciness = 0f };
@@ -79,8 +82,9 @@ namespace RagdollFight
             for (int side = 0; side < 2; side++)
             {
                 float s = side == 0 ? -1f : 1f;
-                Capsule(side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(0.42f * s, 0.945f, 0f), 0.10f, 0.27f, 1.5f, bodyMat, color, ref visual); // 어깨 1.08 ~ 팔꿈치 0.81
-                Capsule(side == 0 ? Part.LowerArmL : Part.LowerArmR, new Vector3(0.42f * s, 0.665f, 0f), 0.12f, 0.29f, 1.6f, bodyMat, color, ref visual); // ~ 주먹 끝 0.52
+                float sx = ChunkyShoulderX * s, sy = ChunkyShoulderY;
+                Capsule(side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(sx, sy - 0.135f, 0f), 0.10f, 0.27f, 1.5f, bodyMat, color, ref visual); // 어깨 ~ 팔꿈치 (0.27)
+                Capsule(side == 0 ? Part.LowerArmL : Part.LowerArmR, new Vector3(sx, sy - 0.415f, 0f), 0.12f, 0.29f, 1.6f, bodyMat, color, ref visual); // ~ 주먹 끝 (0.29)
                 Capsule(side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.32f, 0f), 0.12f, 0.20f, 2.5f, legMat, color, ref visual);   // 고관절 0.42 ~ 무릎 0.22
                 Capsule(side == 0 ? Part.LowerLegL : Part.LowerLegR, new Vector3(0.14f * s, 0.11f, 0f), 0.11f, 0.22f, 2.0f, legMat, color, ref visual);   // ~ 발바닥 0
             }
@@ -89,14 +93,14 @@ namespace RagdollFight
             for (int side = 0; side < 2; side++)
             {
                 float s = side == 0 ? -1f : 1f;
-                Joint(side == 0 ? Part.UpperArmL : Part.UpperArmR, Part.Chest, new Vector3(0.42f * s, 1.08f, 0f), 300f, 20f, 175f, 90f);
-                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(0.42f * s, 0.81f, 0f), 150f, 10f, 150f, 20f);
+                Joint(side == 0 ? Part.UpperArmL : Part.UpperArmR, Part.Chest, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY, 0f), 300f, 20f, 175f, 90f);
+                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY - 0.27f, 0f), 150f, 10f, 150f, 20f);
                 Joint(side == 0 ? Part.UpperLegL : Part.UpperLegR, Part.Hips, new Vector3(0.14f * s, 0.42f, 0f), 600f, 40f, 100f, 35f);
                 Joint(side == 0 ? Part.LowerLegL : Part.LowerLegR, side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.22f, 0f), 400f, 25f, 140f, 10f);
             }
             RestHipHeight = 0.51f;
-            ShoulderAboveChest = 1.08f - 0.86f;
-            ArmLength = 1.08f - 0.52f;
+            ShoulderAboveChest = ChunkyShoulderY - 0.86f;
+            ArmLength = 0.56f;
             LegLength = 0.42f;
             LowerLegHalf = 0.11f;
             Height = 1.66f;
@@ -125,8 +129,8 @@ namespace RagdollFight
                 Part lowerArm = side == 0 ? Part.LowerArmL : Part.LowerArmR;
                 Part lowerLeg = side == 0 ? Part.LowerLegL : Part.LowerLegR;
                 Blob(upperArm, new Vector3(0.41f * s, 1.07f, 0f), Vector3.one * 0.21f, visual);
-                Blob(lowerArm, new Vector3(0.42f * s, 0.81f, 0f), Vector3.one * 0.20f, visual);
-                Blob(lowerArm, new Vector3(0.42f * s, 0.53f, 0f), Vector3.one * 0.30f, visual);                 // 큰 주먹
+                Blob(lowerArm, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY - 0.27f, 0f), Vector3.one * 0.20f, visual);
+                Blob(lowerArm, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY - 0.55f, 0f), Vector3.one * 0.30f, visual);                 // 큰 주먹
                 Blob(lowerLeg, new Vector3(0.14f * s, 0.04f, 0.06f), new Vector3(0.24f, 0.12f, 0.32f), visual);
                 Blob(Part.Head, new Vector3(0.09f * s, 1.45f, 0.23f), new Vector3(0.07f, 0.09f, 0.04f), eyeMat);
             }

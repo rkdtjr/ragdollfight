@@ -46,6 +46,26 @@ namespace RagdollFight
             return 0f;
         }
 
+        /// <summary>반구 knots: 중심 높이 yc, 반지름 R, up = 위쪽 반구. 위→아래(또는 아래→위) 순서로 끝 반지름 0</summary>
+        static (float, float)[] Dome(float yc, float R, bool up, int n = 6)
+        {
+            var k = new (float, float)[n + 1];
+            for (int i = 0; i <= n; i++)
+            {
+                float a = (float)(n - i) / n * Mathf.PI * 0.5f;   // 끝(0) → 적도
+                k[i] = (yc + (up ? 1f : -1f) * R * Mathf.Sin(a), R * Mathf.Cos(a));
+            }
+            k[0].Item2 = 0f;
+            return k;
+        }
+
+        static (float, float)[] Cat(params (float, float)[][] parts)
+        {
+            var l = new List<(float, float)>();
+            foreach (var p in parts) l.AddRange(p);
+            return l.ToArray();
+        }
+
         static BoneWeight Blend(int b0, int b1, float t)
         {
             t = Mathf.Clamp01(t);
@@ -60,14 +80,15 @@ namespace RagdollFight
         /// scale = (x폭, z깊이) 배율, weight(y) = 높이별 bone weight, sub(y) = 높이별 submesh
         /// </summary>
         static void Lathe(Builder B, Vector3 center, (float y, float r)[] knots, Vector2 scale, int rings, int segs,
-                          Func<float, BoneWeight> weight, Func<float, int> sub)
+                          Func<float, BoneWeight> weight, Func<float, int> sub, Func<float, float, float> radMul = null,
+                          Func<float, float, BoneWeight> weightAt = null)
         {
             float y0 = knots[0].y, y1 = knots[knots.Length - 1].y;
             int start = B.v.Count;
             Vector3 P(float u, float th)
             {
                 float y = Mathf.Lerp(y0, y1, u);
-                float r = Profile(knots, y);
+                float r = Profile(knots, y) * (radMul != null ? radMul(y, th) : 1f);
                 return center + new Vector3(Mathf.Cos(th) * r * scale.x, y - center.y, Mathf.Sin(th) * r * scale.y);
             }
             bool upward = y1 > y0;
@@ -94,7 +115,7 @@ namespace RagdollFight
                     if (i == 0 || i == rings) nn = (i == 0) == upward ? Vector3.down : Vector3.up;
                     B.v.Add(p);
                     B.n.Add(nn);
-                    B.w.Add(weight(y));
+                    B.w.Add(weightAt != null ? weightAt(y, th) : weight(y));
                 }
             }
             for (int i = 0; i < rings; i++)
@@ -109,6 +130,13 @@ namespace RagdollFight
                 }
             }
         }
+
+        static (float, float)[] Reverse((float, float)[] a) { var b = ((float, float)[])a.Clone(); Array.Reverse(b); return b; }
+
+        // 치수 (어깨 관절 = Ragdoll.ChunkyShoulderX·Y, 팔 길이 0.56)
+        public static float shoulderBall = 0.05f, mittenR = 0.135f;
+        // 어깨 둔덕: 옆 반지름 배율 +bulge, 중심 높이·폭, 각도 집중 (cos^2k), 위팔 따라가는 비율
+        public static float shoulderBulge = 0.14f, shoulderBumpY = 1.05f, shoulderBumpW = 0.13f, shoulderSharp = 1f, shoulderFollow = 0.15f;
 
         static Material Mat(Color c, float gloss)
         {
@@ -131,15 +159,33 @@ namespace RagdollFight
             const int segs = 28;
 
             // 몸통 + 머리 일체 (목 살짝 잘록)
-            var torso = new (float, float)[]
+            // 정수리는 반구 (중심 1.42, 반지름 0.28): 끝을 납작한 타원으로 닫으면 경계에 각진 띠가 생김
+            var torso = Cat(new (float, float)[]
             {
                 (0.24f, 0f), (0.28f, 0.16f), (0.36f, 0.25f), (0.50f, 0.31f), (0.70f, 0.35f), (0.90f, 0.355f),
-                (1.04f, 0.335f), (1.14f, 0.30f), (1.21f, 0.275f), (1.30f, 0.285f), (1.42f, 0.28f), (1.54f, 0.235f),
-                (1.62f, 0.155f), (1.675f, 0f),
+                (1.04f, 0.335f), (1.14f, 0.305f), (1.22f, 0.285f), (1.32f, 0.282f),
+            }, Reverse(Dome(1.42f, 0.28f, true, 7)));
+            // 어깨 둔덕: 어깨 관절 높이(1.08) 옆면(θ = 0, π)을 넓혀 어깨 공이 반쯤 묻히게
+            // 어깨 둔덕 강도 (y, θ): 옆(θ = 0 → +x 오른쪽, π → 왼쪽)으로, 관절 높이 근처에서 최대
+            Func<float, float, float> bumpAt = (y, th) =>
+            {
+                float c = Mathf.Cos(th); c *= c;
+                c = Mathf.Pow(c, shoulderSharp);
+                float b = Mathf.Exp(-Mathf.Pow((y - shoulderBumpY) / shoulderBumpW, 2f));
+                return b * c;
             };
-            Lathe(B, new Vector3(0f, 0.9f, 0f), torso, new Vector2(1f, 0.9f), 48, segs,
-                y => y < 0.60f ? Blend(H, H, 0f) : y < 0.80f ? Blend(H, C, (y - 0.60f) / 0.20f) : y < 1.13f ? Blend(C, C, 0f) : Blend(C, Hd, (y - 1.13f) / 0.14f),
-                y => y < 0.57f ? 1 : 0);
+            Func<float, BoneWeight> torsoW = y => y < 0.60f ? Blend(H, H, 0f) : y < 0.80f ? Blend(H, C, (y - 0.60f) / 0.20f) : y < 1.13f ? Blend(C, C, 0f) : Blend(C, Hd, (y - 1.13f) / 0.14f);
+            int uaR = (int)Part.UpperArmR, uaL = (int)Part.UpperArmL;
+            Lathe(B, new Vector3(0f, 0.9f, 0f), torso, new Vector2(1f, 0.9f), 64, 40, torsoW,
+                y => y < 0.57f ? 1 : 0, (y, th) => 1f + shoulderBulge * bumpAt(y, th),
+                (y, th) =>
+                {
+                    // 둔덕은 일부 위팔을 따라감 (어깨 근육): 몸통 weight 하나 + 위팔 weight
+                    var bw = torsoW(y);
+                    float wa = shoulderFollow * bumpAt(y, th);
+                    if (wa < 0.01f || bw.weight1 > 0f) return bw;
+                    return new BoneWeight { boneIndex0 = bw.boneIndex0, weight0 = 1f - wa, boneIndex1 = Mathf.Cos(th) > 0f ? uaR : uaL, weight1 = wa };
+                });
 
             for (int side = 0; side < 2; side++)
             {
@@ -148,14 +194,16 @@ namespace RagdollFight
                 int ul = (int)(side == 0 ? Part.UpperLegL : Part.UpperLegR), ll = (int)(side == 0 ? Part.LowerLegL : Part.LowerLegR);
 
                 // 팔: 어깨(몸통 속) → 팔꿈치 → 벙어리장갑
-                var arm = new (float, float)[]
+                // 팔: 어깨 공(관절 중심 1.08에 중심 → 어느 방향으로 돌아도 몸통과 이음새 유지) → 위팔 → 팔꿈치 → 벙어리장갑 공
+                float sy = Ragdoll.ChunkyShoulderY;
+                // 윗부분은 관절 중심에서 가늘게 시작 → 몸통 속에 묻힘 (어느 방향으로 돌아도 뿌리가 몸통 밖으로 안 나옴)
+                var arm = Cat(Dome(sy, shoulderBall, true, 6), new (float, float)[]
                 {
-                    (1.17f, 0f), (1.13f, 0.085f), (1.07f, 0.105f), (0.90f, 0.095f), (0.80f, 0.09f), (0.66f, 0.095f),
-                    (0.60f, 0.12f), (0.53f, 0.13f), (0.48f, 0.105f), (0.455f, 0f),
-                };
-                Lathe(B, new Vector3(0.42f * s, 0.8f, 0f), arm, new Vector2(1f, 1f), 30, 18,
-                    y => y > 1.05f ? Blend(ua, C, (y - 1.05f) / 0.12f * 0.5f) : y > 0.86f ? Blend(ua, ua, 0f) : y > 0.74f ? Blend(la, ua, (y - 0.74f) / 0.12f) : Blend(la, la, 0f),
-                    y => y < 0.63f ? 2 : 0);
+                    (sy - 0.06f, 0.088f), (sy - 0.12f, 0.102f), (sy - 0.18f, 0.092f), (sy - 0.27f, 0.092f), (sy - 0.36f, 0.100f), (sy - 0.425f, 0.112f),
+                }, Reverse(Dome(sy - 0.515f, mittenR, false, 6)));
+                Lathe(B, new Vector3(Ragdoll.ChunkyShoulderX * s, 0.8f, 0f), arm, new Vector2(1f, 1f), 40, 20,
+                    y => y > sy - 0.22f ? Blend(ua, ua, 0f) : y > sy - 0.34f ? Blend(la, ua, (y - (sy - 0.34f)) / 0.12f) : Blend(la, la, 0f),
+                    y => y < sy - 0.46f ? 2 : 0);
 
                 // 다리: 골반 속 → 짧고 굵게 → 발목
                 var leg = new (float, float)[]

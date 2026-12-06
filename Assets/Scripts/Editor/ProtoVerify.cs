@@ -57,6 +57,17 @@ namespace RagdollFight.EditorTools
                     }
             for (int i = 0; i < args.Length - 1; i++)
                 if (args[i] == "-protoBody" && args[i + 1].ToLower() == "chunky") { bodyShape = BodyShape.Chunky; Log("body=Chunky"); }
+            // -bodySet "ChunkyShoulderX=0.42;ChunkyShoulderY=1.08" : Ragdoll 정적 치수 덮어쓰기 (배치 비교용)
+            for (int i = 0; i < args.Length - 1; i++)
+                if (args[i] == "-bodySet")
+                    foreach (var kv in args[i + 1].Split(';').Where(x => x.Contains("=")))
+                    {
+                        var parts = kv.Split('=');
+                        var fi = typeof(Ragdoll).GetField(parts[0].Trim(), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                        if (fi == null) { Log("unknown body field " + parts[0]); continue; }
+                        fi.SetValue(null, float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture));
+                        Log($"body override {fi.Name}={parts[1]}");
+                    }
             for (int i = 0; i < args.Length - 1; i++)
                 if (args[i] == "-protoSet")
                     foreach (var kv in args[i + 1].Split(';').Where(x => x.Contains("=")))
@@ -98,8 +109,23 @@ namespace RagdollFight.EditorTools
                 if (Want("getup")) TestGetUp();
                 if (Want("getupTrace")) TestGetUpTrace();
                 if (Want("lift")) TestLift();
+                if (Want("heldhit")) TestHeldHit();
+                if (Want("hitreact")) TestHitReact();
+                if (Want("pushreact")) TestPushReact();
                 if (Want("drag")) TestDrag();
                 if (Want("bots")) TestBots();
+                if (Want("skill"))
+                {
+                    Transform root = null;
+                    int games = 10;
+                    foreach (var arg in Environment.GetCommandLineArgs()) if (arg.StartsWith("skillGames=")) games = int.Parse(arg.Substring(11));
+                    foreach (var arg in Environment.GetCommandLineArgs()) if (arg.StartsWith("skillPolicies=")) ProtoSkill.Names = arg.Substring(14).Split(',');
+                    ProtoSkill.League(
+                        (pos, rot) => { var f = MakeProto(root, pos, rot); return (f.body, f.proto); },
+                        fs => { foreach (var f in fs) f.Step(Dt); Physics.Simulate(Dt); },
+                        _ => { root = NewRoot("skill"); Arena.Create(root, 3f); },
+                        () => Destroy(root), Log, games, 3f, 30f, Dt);
+                }
                 if (Want("liftFloor")) TestLiftFloor();
                 if (Want("duel"))
                 {
@@ -932,6 +958,144 @@ namespace RagdollFight.EditorTools
                     Destroy(root);
                 }
                 Log($"drag gripLean={(cap ? 1 : 0)} {(ko ? "KO" : "standing")}/{dirName} move{F(mv.magnitude)}: dragger falls {falls}/{trials}, held {heldAll}/{trials}, b moved mean {F(sumB / trials)} m (along move {F(sumAlong / trials)}), worst hipTilt {F(worstTilt)}");
+            }
+        }
+
+        /// <summary>
+        /// 잡힌 쪽이 잡은 상대를 때려 KO시킬 수 있는가: A가 B를 양손으로 잡음 → held (안 들고 3 s) / lifted (만세로 들고 3 s).
+        /// B는 0.2 s마다 손 번갈아 펀치. 측정: B 펀치 입력·억제·실제 타격, A 피격·뇌진탕·KO·잡기 유지
+        /// </summary>
+        /// <summary>
+        /// 맞고 칠 때 몸 각 반응: 거리 0.6 m 서로 마주 봄, 공격자가 0.6 s마다 펀치 (좌우 교대) 8회.
+        /// 펀치마다 (타격 시작부터 0.6 s) 맞은 쪽·친 쪽 가슴 기울기 최대 변화, 가슴 yaw 변화, 맞은 쪽 기울기가 5° 안으로 돌아오는 시간
+        /// </summary>
+        static void TestHitReact()
+        {
+            var root = NewRoot("hitreact");
+            Floor(root);
+            var atk = MakeProto(root, new Vector3(0f, 0.02f, -0.6f), Quaternion.identity);
+            var tgt = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f));
+            atk.proto.Opponent = tgt.proto; tgt.proto.Opponent = atk.proto;
+            atk.SetInput(Vector2.zero, new Vector2(0f, 1f), 0.35f, false, false);
+            tgt.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
+            Sim(200, atk, tgt);
+            float Yaw(Fighter p) { var f = p.body[Part.Chest].transform.forward; return Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg; }
+            var rows = new List<string>();
+            float sumT = 0f, sumA = 0f, sumYT = 0f, sumYA = 0f; int n = 0;
+            for (int k = 0; k < 8; k++)
+            {
+                bool right = k % 2 == 0;
+                float t0 = tgt.Tilt, a0 = atk.Tilt, yt0 = Yaw(tgt), ya0 = Yaw(atk);
+                float mt = 0f, ma = 0f, myt = 0f, mya = 0f, back = -1f; int clean0 = tgt.proto.CleanHitsTaken;
+                bool striking = false; int strikeAt = -1;
+                for (int i = 0; i < 60; i++)
+                {
+                    Vector3 dd = tgt.body[Part.Hips].position - atk.body[Part.Hips].position; dd.y = 0f;
+                    bool tap = i < 5;
+                    atk.SetInput(Vector2.zero, new Vector2(dd.x, dd.z).normalized, 0.35f, tap && !right, tap && right);
+                    tgt.SetInput(Vector2.zero, new Vector2(-dd.x, -dd.z).normalized, 0f, false, false);
+                    Sim(1, atk, tgt);
+                    if (!striking && atk.proto.PunchCount > k) { striking = true; strikeAt = i; }
+                    mt = Mathf.Max(mt, tgt.Tilt - t0); ma = Mathf.Max(ma, atk.Tilt - a0);
+                    myt = Mathf.Max(myt, Mathf.Abs(Mathf.DeltaAngle(yt0, Yaw(tgt)))); mya = Mathf.Max(mya, Mathf.Abs(Mathf.DeltaAngle(ya0, Yaw(atk))));
+                    if (mt > 5f && back < 0f && tgt.Tilt - t0 < 5f) back = (i - strikeAt) * Dt;
+                }
+                bool hit = tgt.proto.CleanHitsTaken > clean0;
+                rows.Add($"{(hit ? "hit" : "miss")} tgtTilt+{F(mt)} atkTilt+{F(ma)} tgtYaw{F(myt)} atkYaw{F(mya)} back{(back < 0 ? "-" : F(back))}");
+                if (hit) { sumT += mt; sumA += ma; sumYT += myt; sumYA += mya; n++; }
+            }
+            Log($"hitreact: hits={n}/8 mean tgtTilt+{F(sumT / Mathf.Max(1, n))} atkTilt+{F(sumA / Mathf.Max(1, n))} tgtYaw{F(sumYT / Mathf.Max(1, n))} atkYaw{F(sumYA / Mathf.Max(1, n))} | " + string.Join(" | ", rows));
+            Destroy(root);
+        }
+
+        /// <summary>
+        /// 몸 반응만: 서 있는 선수 머리 / 가슴에 수평 충격 J (뒤로, 옆으로)를 한 번 줌.
+        /// 1.5 s 동안 가슴 기울기 최대, 허리 꺾임 (가슴−골반 각) 최대, 목 꺾임 (머리−가슴 각) 최대, 걸음 수, 넘어짐, 가슴 기울기가 5° 안으로 돌아온 시간
+        /// </summary>
+        static void TestPushReact()
+        {
+            foreach (var (part, pn) in new[] { (Part.Head, "head"), (Part.Chest, "chest") })
+                foreach (float J in new[] { 5f, 10f, 20f, 40f })
+                {
+                    var row = new List<string>();
+                    foreach (var (dir, dn) in new[] { (new Vector3(0f, 0f, -1f), "back"), (new Vector3(1f, 0f, 0f), "side") })
+                    {
+                        var root = NewRoot("pushreact");
+                        Floor(root);
+                        var f = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.identity);
+                        f.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, false, false);
+                        Sim(200, f);
+                        int steps0 = f.proto.Steps, falls0 = f.proto.FallCount;
+                        f.body[part].AddForce(dir * J, ForceMode.Impulse);
+                        float mt = 0f, ms = 0f, mn = 0f, tPeak = 0f, back = -1f;
+                        for (int i = 0; i < 150; i++)
+                        {
+                            Sim(1, f);
+                            float t = f.Tilt;
+                            if (t > mt) { mt = t; tPeak = i * Dt; }
+                            ms = Mathf.Max(ms, Vector3.Angle(f.body[Part.Chest].transform.up, f.body[Part.Hips].transform.up));
+                            mn = Mathf.Max(mn, Vector3.Angle(f.body[Part.Head].transform.up, f.body[Part.Chest].transform.up));
+                            if (mt > 10f && back < 0f && t < 5f) back = i * Dt;
+                        }
+                        row.Add($"{dn}: tilt{F(mt)}@{F(tPeak)} waist{F(ms)} neck{F(mn)} steps{f.proto.Steps - steps0} fell{f.proto.FallCount - falls0} back{(back < 0 ? "-" : F(back))}");
+                        Destroy(root);
+                    }
+                    Log($"pushreact {pn} J={J}: " + string.Join(" | ", row));
+                }
+        }
+
+        static void TestHeldHit()
+        {
+            foreach (bool lift in new[] { false, true })
+            foreach (bool suppress in new[] { true })
+            {
+                var root = NewRoot("heldhit");
+                Floor(root);
+                var a = MakeProto(root, new Vector3(0f, 0.02f, -0.55f), Quaternion.identity);
+                var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f));
+                a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
+                b.proto.noPunchWhileDown = suppress;
+                a.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, false, false);
+                b.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
+                Sim(200, a, b);
+                for (int i = 0; i < 150 && a.proto.GripCount < 2; i++) { a.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, true, true); Sim(1, a, b); }
+                int grip0 = a.proto.GripCount;
+                int bPress = 0, sup0 = b.proto.PunchSuppressed, pc0 = b.proto.PunchCount, hits0 = a.proto.CleanHitsTaken;
+                float maxConc = 0f, koAt = -1f, gripLostAt = -1f, bDown = 0f, bFeetOff = 0f, bHeadMinusAHead = 0f;
+                var hitJ = new List<float>();
+                int hitIdx = a.proto.HeadHits.Count;
+                bool right = false;
+                for (int i = 0; i < 300; i++)
+                {
+                    a.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, true, true, lift);
+                    bool tap = i % 20 < 7;
+                    if (i % 20 == 0) { right = !right; bPress++; }
+                    Vector3 d = a.Com() - b.Com(); d.y = 0f;
+                    var aim = d.sqrMagnitude > 1e-4f ? new Vector2(d.x, d.z).normalized : new Vector2(0f, -1f);
+                    b.SetInput(Vector2.zero, aim, 0.2f, tap && !right, tap && right);
+                    Sim(1, a, b);
+                    maxConc = Mathf.Max(maxConc, a.proto.Concussion);
+                    if (koAt < 0f && a.proto.State == BodyState.KO) koAt = i * Dt;
+                    if (gripLostAt < 0f && a.proto.GripCount == 0) gripLostAt = i * Dt;
+                    if (b.proto.IsDown || b.proto.GetUpWeight > 0.3f) bDown += Dt;
+                    if (!b.proto.FeetGrounded) bFeetOff += Dt;
+                    bHeadMinusAHead += (b.body[Part.Head].position.y - a.body[Part.Head].position.y) * Dt / 3f;
+                }
+                var strikeHits = new StringBuilder();
+                var partHist = new Dictionary<string, int>();
+                for (int k = hitIdx; k < a.proto.HeadHits.Count; k++)
+                {
+                    var hh = a.proto.HeadHits[k];
+                    if (!hh.byStrike) continue;
+                    string pn = a.body.bodies[hh.part].name;
+                    partHist[pn] = (partHist.TryGetValue(pn, out int c0) ? c0 : 0) + 1;
+                    if (hh.enter || hh.impulse > 0.3f) strikeHits.Append($" {pn}:{F(hh.impulse)}/v{F(hh.relSpeed)}{(hh.enter ? "e" : "")}");
+                }
+                Log($"heldhit {(lift ? "lifted" : "held")} strikeContacts parts[{string.Join(" ", partHist.Select(kv => kv.Key + "=" + kv.Value))}] |{strikeHits}");
+                Log($"heldhit {(lift ? "lifted" : "held")} noPunchWhileDown={suppress}: grips={grip0} | B press={bPress} suppressed={b.proto.PunchSuppressed - sup0} strikes={b.proto.PunchCount - pc0} | " +
+                    $"A hits={a.proto.CleanHitsTaken - hits0} J[{string.Join(",", hitJ.Select(F))}] maxConc={F(maxConc)} KO@{(koAt < 0 ? "-" : F(koAt))} gripLost@{(gripLostAt < 0 ? "-" : F(gripLostAt))} | " +
+                    $"B downOrGetup={F(bDown)}s feetOff={F(bFeetOff)}s headAboveA={F(bHeadMinusAHead)}m");
+                Destroy(root);
             }
         }
 
