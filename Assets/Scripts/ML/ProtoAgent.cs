@@ -20,15 +20,18 @@ namespace RagdollFight
     /// </summary>
     public class ProtoAgent : Agent
     {
-        public const int ObservationSize = 44;
+        public const int ObservationSize = 49;
         public static readonly int[] ActionBranches = { 9, 2, 3, 3, 3, 2 };
         public static readonly int[] ActionBranchesWithMoves = { 9, 2, 3, 3, 3, 2, 2, 2, 2 }; // + jump, kick, headbutt
         public static bool TrainWithMoves;
         public static bool ModelUsesMoves(Unity.InferenceEngine.ModelAsset m) => m != null && m.name.Contains("Moves");
         public bool UsesMoves { get; private set; }
 
-        [Header("Shaping rewards")]
+        [Header("Shaping & Inductive Bias")]
         public bool shaping = true;
+        public bool goalObs;
+        public bool pbrs;
+        public float pbrsGamma = 0.995f;
         public float timePenaltyPerSecond = 0.005f;
         public float approachReward = 0.005f;
         public float cleanHitReward = 0.02f;
@@ -43,7 +46,7 @@ namespace RagdollFight
         public ProtoInput CurrentInput { get; private set; }
 
         Quaternion frame = Quaternion.identity;
-        float prevDist, prevOppEdge;
+        float prevDist, prevOppEdge, prevPhi;
         int prevOppHits, prevOppKOs;
         bool grabbedKoThisKo, liftedThisKo;
         readonly float[] holdTimer = new float[2];
@@ -88,6 +91,7 @@ namespace RagdollFight
             prevOppEdge = EdgeDist(opp);
             prevOppHits = opp != null ? opp.CleanHitsTaken : 0;
             prevOppKOs = opp != null ? opp.KoCount : 0;
+            prevPhi = pbrs ? ComputePhi() : 0f;
             grabbedKoThisKo = liftedThisKo = false;
             holdTimer[0] = holdTimer[1] = 0f;
             prevHandOut[0] = prevHandOut[1] = false;
@@ -104,7 +108,9 @@ namespace RagdollFight
                 prevOppEdge = EdgeDist(Opponent);
                 prevOppHits = Opponent.CleanHitsTaken;
                 prevOppKOs = Opponent.KoCount;
+                prevPhi = pbrs ? ComputePhi() : 0f;
             }
+            else prevPhi = 0f;
             grabbedKoThisKo = liftedThisKo = false;
             holdTimer[0] = holdTimer[1] = 0f;
             prevHandOut[0] = prevHandOut[1] = false;
@@ -202,6 +208,39 @@ namespace RagdollFight
             sensor.AddObservation(sf.z);
             Vector3 of = frame * Opponent.Facing;
             sensor.AddObservation(of.z); // -1 = looking right at me
+
+            // ── Goal-Aligned Drop Obs (5): -goalObs 1일 때 활성, 아니면 0 패딩 ──
+            if (goalObs)
+            {
+                Vector3 oppDropDir = Env.BestDropDirection(Opponent.Body[Part.Hips].position, out float oppDropDist, out float oppDropWallH);
+                Vector3 od = frame * oppDropDir;
+                sensor.AddObservation(od.x);
+                sensor.AddObservation(od.z);
+                sensor.AddObservation(oppDropDist * invR);
+                sensor.AddObservation(oppDropWallH);
+                sensor.AddObservation(Mathf.Clamp((Opponent.Com().y - oppDropWallH) * 0.5f, -1f, 2f));
+            }
+            else
+            {
+                for (int i = 0; i < 5; i++) sensor.AddObservation(0f);
+            }
+        }
+
+        float ComputePhi()
+        {
+            if (Opponent == null || Opponent.Body == null || Env == null) return 0f;
+            float R = Mathf.Max(0.5f, Env.BaseRadius);
+            Env.BestDropDirection(Opponent.Body[Part.Hips].position, out float dropDist, out _);
+            float edgeProx = 1f - Mathf.Clamp01(Mathf.Max(0f, dropDist) / R);
+            float liftH = Mathf.Clamp01((Opponent.Com().y - 0.65f) / 1.0f);
+            return 0.25f * edgeProx + 0.25f * liftH;
+        }
+
+        public void FinishPbrs()
+        {
+            if (!pbrs) return;
+            AddReward(-prevPhi);
+            prevPhi = 0f;
         }
 
         bool ResolveHand(int k, int act, bool isGripping, float dt, int subStep)
@@ -262,7 +301,9 @@ namespace RagdollFight
                 move = new Vector2(worldDir.x, worldDir.z);
             }
 
-            Vector3 aimWorld = aimMode == 1 ? OutwardDir(Self) : (invFrame * Vector3.forward);
+            Vector3 aimWorld = aimMode == 1
+                ? (goalObs ? Env.BestDropDirection(Self.Body[Part.Hips].position, out _, out _) : OutwardDir(Self))
+                : (invFrame * Vector3.forward);
             float pitch = pitchIdx == 0 ? -0.6f : pitchIdx == 1 ? 0.15f : 0.35f;
 
             CurrentInput = new ProtoInput
@@ -280,6 +321,12 @@ namespace RagdollFight
 
             // ── 스텝 보상 ──
             AddReward(-timePenaltyPerSecond * dt);
+            if (pbrs && subStep == 0)
+            {
+                float phi = ComputePhi();
+                AddReward(pbrsGamma * phi - prevPhi);
+                prevPhi = phi;
+            }
             if (!shaping) return;
 
             float dist = Dist();

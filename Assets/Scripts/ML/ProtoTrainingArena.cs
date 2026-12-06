@@ -15,6 +15,8 @@ namespace RagdollFight
         public float arenaRadius = 3.5f;
         public bool rooftop;
         public const float RoofHX = 3f, RoofHZ = 2.5f;
+        public const float RoofWallH = 0.35f, RoofWallT = 0.25f, RoofRailH = 1.0f;
+        public float CurrentWallScale { get; private set; } = 1f;
         public float roundTime = 30f;
         public float suddenDeathTime = 12f;
         public float suddenDeathMinRadius = 1.2f;
@@ -60,6 +62,35 @@ namespace RagdollFight
             p.y = 0f;
             return p.sqrMagnitude > 1e-4f ? p.normalized : Vector3.forward;
         }
+
+        /// <summary>가장 가까운 낮은 낙하 경계 방향·거리·벽 높이 (옥상: 벽 있으면 남/동/서 낮은 벽, 벽 없으면 4면 중 최근접)</summary>
+        public Vector3 BestDropDirection(Vector3 worldPos, out float dropDist, out float wallHeight)
+        {
+            if (!rooftop)
+            {
+                dropDist = EdgeDistance(worldPos);
+                wallHeight = 0f;
+                return OutwardDirection(worldPos);
+            }
+            Vector3 p = worldPos - Center;
+            float dS = RoofHZ + p.z;
+            float dN = RoofHZ - p.z;
+            float dE = RoofHX - p.x;
+            float dW = RoofHX + p.x;
+            float lowH = RoofWallH * CurrentWallScale;
+            if (CurrentWallScale <= 0.01f)
+            {
+                wallHeight = 0f;
+                if (dS <= dN && dS <= dE && dS <= dW) { dropDist = dS; return Vector3.back; }
+                if (dN <= dE && dN <= dW) { dropDist = dN; return Vector3.forward; }
+                if (dE <= dW) { dropDist = dE; return Vector3.right; }
+                dropDist = dW; return Vector3.left;
+            }
+            wallHeight = lowH;
+            if (dS <= dE && dS <= dW) { dropDist = dS; return Vector3.back; }
+            if (dE <= dW) { dropDist = dE; return Vector3.right; }
+            dropDist = dW; return Vector3.left;
+        }
         public float RoundTime => roundTime;
         public float TimeLeft { get; private set; }
 
@@ -72,10 +103,12 @@ namespace RagdollFight
         ProtoInput randInput;
         int episodes;
         float epGripTime, epLiftTime;
+        readonly List<Transform> roofLowWalls = new List<Transform>();
+        Transform roofRailRoot;
 
         void BuildRooftop()
         {
-            const float HX = RoofHX, HZ = RoofHZ, wallH = 0.35f, wallT = 0.25f, railH = 1.0f;
+            const float HX = RoofHX, HZ = RoofHZ, wallH = RoofWallH, wallT = RoofWallT, railH = RoofRailH;
             var physMat = new PhysicsMaterial("Roof") { dynamicFriction = 0.6f, staticFriction = 0.6f };
             var sh = Shader.Find("Standard");
             Material Mat(Color c) { var m = sh != null ? new Material(sh) : null; if (m != null) m.color = c; return m; }
@@ -84,22 +117,49 @@ namespace RagdollFight
             var railM = Mat(new Color(0.6f, 0.62f, 0.65f));
             var root = new GameObject("Rooftop").transform;
             root.SetParent(transform, false);
-            void Box(string n, Vector3 c, Vector3 size, Material m)
+            Transform Box(string n, Vector3 c, Vector3 size, Material m, Transform parent = null)
             {
                 var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                g.name = n; g.transform.SetParent(root, false);
+                g.name = n; g.transform.SetParent(parent ?? root, false);
                 g.transform.localPosition = c; g.transform.localScale = size;
                 if (m != null) g.GetComponent<Renderer>().sharedMaterial = m;
                 g.GetComponent<Collider>().sharedMaterial = physMat;
+                return g.transform;
             }
             Box("Roof", new Vector3(0f, -1.6f, 0f), new Vector3(2f * HX, 3f, 2f * HZ), brickM);
             Box("RoofTop", new Vector3(0f, -0.05f, 0f), new Vector3(2f * HX - 0.02f, 0.1f, 2f * HZ - 0.02f), roofM);
-            Box("WallS", new Vector3(0f, wallH / 2f, -HZ + wallT / 2f), new Vector3(2f * HX, wallH, wallT), brickM);
-            Box("WallE", new Vector3(HX - wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM);
-            Box("WallW", new Vector3(-HX + wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM);
-            for (float x = -HX + 0.1f; x <= HX; x += 1f) Box("Post", new Vector3(x, railH / 2f, HZ - 0.08f), new Vector3(0.08f, railH, 0.08f), railM);
-            Box("RailTop", new Vector3(0f, railH, HZ - 0.08f), new Vector3(2f * HX, 0.07f, 0.07f), railM);
-            Box("RailMid", new Vector3(0f, 0.55f, HZ - 0.08f), new Vector3(2f * HX, 0.06f, 0.06f), railM);
+            roofLowWalls.Clear();
+            roofLowWalls.Add(Box("WallS", new Vector3(0f, wallH / 2f, -HZ + wallT / 2f), new Vector3(2f * HX, wallH, wallT), brickM));
+            roofLowWalls.Add(Box("WallE", new Vector3(HX - wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM));
+            roofLowWalls.Add(Box("WallW", new Vector3(-HX + wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM));
+            roofRailRoot = new GameObject("RailRoot").transform;
+            roofRailRoot.SetParent(root, false);
+            for (float x = -HX + 0.1f; x <= HX; x += 1f) Box("Post", new Vector3(x, railH / 2f, HZ - 0.08f), new Vector3(0.08f, railH, 0.08f), railM, roofRailRoot);
+            Box("RailTop", new Vector3(0f, railH, HZ - 0.08f), new Vector3(2f * HX, 0.07f, 0.07f), railM, roofRailRoot);
+            Box("RailMid", new Vector3(0f, 0.55f, HZ - 0.08f), new Vector3(2f * HX, 0.06f, 0.06f), railM, roofRailRoot);
+        }
+
+        void ApplyWallScale(float ws)
+        {
+            CurrentWallScale = Mathf.Clamp01(ws);
+            if (!rooftop) return;
+            bool active = CurrentWallScale > 0.01f;
+            float h = RoofWallH * CurrentWallScale;
+            foreach (var w in roofLowWalls)
+            {
+                if (w == null) continue;
+                w.gameObject.SetActive(active);
+                if (active)
+                {
+                    var s = w.localScale; s.y = h; w.localScale = s;
+                    var p = w.localPosition; p.y = h * 0.5f; w.localPosition = p;
+                }
+            }
+            if (roofRailRoot != null)
+            {
+                roofRailRoot.gameObject.SetActive(active);
+                if (active) roofRailRoot.localScale = new Vector3(1f, CurrentWallScale, 1f);
+            }
         }
 
         public void Build(Unity.InferenceEngine.ModelAsset model = null, int seed = 0)
@@ -109,16 +169,22 @@ namespace RagdollFight
             else Arena = Arena.Create(transform, arenaRadius);
             Agent = ProtoAgent.Create(transform, this, model, teamId: 0);
             Agent.shaping = ProtoTrainingManager.Shaping;
+            Agent.goalObs = ProtoTrainingManager.GoalObs;
+            Agent.pbrs = ProtoTrainingManager.Pbrs;
 
             if (OpponentModel != null)
             {
                 opponentAgent = ProtoAgent.Create(transform, this, OpponentModel, teamId: 1);
                 opponentAgent.shaping = false;
+                opponentAgent.goalObs = ProtoTrainingManager.GoalObs;
+                opponentAgent.pbrs = false;
             }
             else if (selfPlay)
             {
                 opponentAgent = ProtoAgent.Create(transform, this, null, teamId: 1);
                 opponentAgent.shaping = ProtoTrainingManager.Shaping;
+                opponentAgent.goalObs = ProtoTrainingManager.GoalObs;
+                opponentAgent.pbrs = ProtoTrainingManager.Pbrs;
             }
 
             mutualFallReward = ProtoTrainingManager.MutualFallReward;
@@ -154,6 +220,13 @@ namespace RagdollFight
             Fighters[1].Opponent = Fighters[0];
 
             if (Arena != null) Arena.SetRadius(arenaRadius);
+            if (rooftop)
+            {
+                float ws = ProtoTrainingManager.WallCurriculum
+                    ? Academy.Instance.EnvironmentParameters.GetWithDefault("wall_scale", 1f)
+                    : 1f;
+                ApplyWallScale(ws);
+            }
             TimeLeft = roundTime;
             judge.Reset();
             botStep = 0;
@@ -289,10 +362,12 @@ namespace RagdollFight
             else if (mutual) { result = 0; reward = mutualFallReward; }
             else { result = 0; reward = 0f; }
 
+            Agent.FinishPbrs();
             Agent.AddReward(reward);
             var stats = Academy.Instance.StatsRecorder;
             if (selfPlay && opponentAgent != null)
             {
+                opponentAgent.FinishPbrs();
                 opponentAgent.AddReward(mutual ? mutualFallReward : -result * winReward);
                 stats.Add("Proto/SelfPlayMutualFall", mutual ? 1f : 0f);
                 stats.Add("Proto/SelfPlayTimeout", outcome == RingOutJudge.Outcome.None ? 1f : 0f);
@@ -313,6 +388,7 @@ namespace RagdollFight
                 stats.Add("Proto/GripTime", epGripTime);
                 stats.Add("Proto/LiftTime", epLiftTime);
                 stats.Add("Proto/EpisodeLength", roundTime - TimeLeft);
+                if (rooftop) stats.Add("Proto/WallScale", CurrentWallScale);
             }
 
             ProtoTrainingManager.ReportResult(result, ringOutWin, mutual, roundTime - TimeLeft, Fighters[1].KoCount);
