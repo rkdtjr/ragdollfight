@@ -243,8 +243,8 @@ namespace RagdollFight
                     fsmBot = new ProtoBot(Fighters[1], Fighters[0], Center, BaseRadius, ++botSeed);
                     if (rooftop)
                     {
-                        fsmBot.edgeDistFn = p => EdgeDistance(p);
-                        fsmBot.outwardFn = p => { var o = OutwardDirection(p); return new Vector2(o.x, o.z); };
+                        fsmBot.edgeDistFn = p => { BestDropDirection(p, out float dd, out _); return dd; };
+                        fsmBot.outwardFn = p => { var o = BestDropDirection(p, out _, out _); return new Vector2(o.x, o.z); };
                     }
                 }
                 else fsmBot = null;
@@ -294,9 +294,8 @@ namespace RagdollFight
             if (currentOpp == OppType.Grab)
             {
                 bool grip = me.IsGripping(opp);
-                Vector3 outv = OutwardDirection(me.Com());
+                Vector3 outv = BestDropDirection(me.Com(), out float edgeDist, out _);
                 Vector2 outDir = new Vector2(outv.x, outv.z);
-                float edgeDist = EdgeDistance(me.Com());
                 bool lift = grip && me.GripCount == 2 && me.FeetGrounded && me.HipTilt < 55f;
                 bool release = lift && (edgeDist < 0.65f || me.Stamina < 0.12f);
                 return new ProtoInput
