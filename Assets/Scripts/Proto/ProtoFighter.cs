@@ -188,7 +188,17 @@ namespace RagdollFight.Proto
 
         public Ragdoll Body { get; private set; }
         public ProtoFighter Opponent;
+        /// <summary>상위 계층(사람·ProtoBot·고수준 RL) 입력. DirectPose == false일 때 사용</summary>
         public ProtoInput Input;
+        /// <summary>true = 상위 ProtoInput 타이머·시퀀스를 건너뛰고 TargetPose를 하위 물리 계층에 직접 전달</summary>
+        public bool DirectPose;
+        /// <summary>하위 물리 계층 목표 자세 (DirectPose == true일 때 사용)</summary>
+        public PoseTarget TargetPose;
+        /// <summary>직전 스텝에 하위 물리 계층이 실행한 최종 목표 자세 (진단용)</summary>
+        public PoseTarget LastPose { get; private set; }
+
+        float currentPitch;
+        LegPose activeLegPose = LegPose.Gait;
 
         public BodyState State { get; private set; } = BodyState.Active;
         public float Stamina { get; private set; } = 1f;
@@ -209,8 +219,7 @@ namespace RagdollFight.Proto
         float lastStruckTime = -99f, lastBodyContactTime = -99f, lastOwnPunchTime = -99f;
 
         Vector3 facing = Vector3.forward;
-        float punchLeanDeg, punchRollNow;
-        Vector3 lungeVel, lungeVelPrev;
+        Vector3 lungeVelPrev;
         readonly Vector3[] partVelPrev = new Vector3[Ragdoll.PartCount];
         readonly Vector3[] partDvPrev = new Vector3[Ragdoll.PartCount];
         readonly bool[] contactPending = new bool[Ragdoll.PartCount];
@@ -554,8 +563,8 @@ namespace RagdollFight.Proto
             }
 
             // 지지력 분배: 딛은 발들 사이에 무게중심 투영 (선분 위 비율). 발차기 중인 발은 제외
-            bool kickL = kickPhase != MovePhase.Idle && (kickAir || kickLeft);
-            bool kickR = kickPhase != MovePhase.Idle && (kickAir || !kickLeft);
+            bool kickL = activeLegPose == LegPose.KickChamberL || activeLegPose == LegPose.KickExtendL || activeLegPose == LegPose.Dropkick;
+            bool kickR = activeLegPose == LegPose.KickChamberR || activeLegPose == LegPose.KickExtendR || activeLegPose == LegPose.Dropkick;
             Foot a = feet[0].stance && !kickL ? feet[0] : null, b = feet[1].stance && !kickR ? feet[1] : null;
             float wa = 0f, wb = 0f;
             if (a != null && b != null)
@@ -619,7 +628,10 @@ namespace RagdollFight.Proto
             {
                 var f = feet[k];
                 // 발차기 중인 다리는 gait 다리 고정/IK 제외 (발이 바닥에 붙잡히지 않게)
-                if (kickPhase != MovePhase.Idle && (kickAir || k == (kickLeft ? 0 : 1))) continue;
+                bool skip = activeLegPose == LegPose.Dropkick
+                    || (k == 0 && (activeLegPose == LegPose.KickChamberL || activeLegPose == LegPose.KickExtendL))
+                    || (k == 1 && (activeLegPose == LegPose.KickChamberR || activeLegPose == LegPose.KickExtendR));
+                if (skip) continue;
                 if (f.swing)
                 {
                     float s = Mathf.Clamp01(f.t);
@@ -722,18 +734,267 @@ namespace RagdollFight.Proto
 
         public void ForceKO() => EnterKO();
 
-        // ───────────────────────── 메인 스텝 ─────────────────────────
+        // ───────────────────────── 메인 스텝 (2계층: ProtoInput → PoseTarget → StepPose) ─────────────────────────
 
         public void Step(float dt)
         {
+            if (DirectPose) { StepPose(TargetPose, dt); return; }
+            var pose = BuildPoseFromInput(dt);
+            StepPose(pose, dt);
+        }
+
+        /// <summary>
+        /// [상위 계층] 고수준 게임패드 입력(ProtoInput)의 버튼 엣지·타이머를 해석해 목표 자세(PoseTarget)를 생성한다.
+        /// 사람·ProtoBot·고수준 RL이 이 계층을 사용한다.
+        /// </summary>
+        public PoseTarget BuildPoseFromInput(float dt)
+        {
+            currentPitch = Input.pitch;
+            if (jumpCd > 0f) jumpCd = Mathf.Max(0f, jumpCd - dt);
+            if (kickCd > 0f) kickCd = Mathf.Max(0f, kickCd - dt);
+            if (headbuttCd > 0f) headbuttCd = Mathf.Max(0f, headbuttCd - dt);
+
+            bool control = State != BodyState.KO;
+            var pose = new PoseTarget
+            {
+                move = control ? Input.move : Vector2.zero,
+                aim = Input.aim,
+                pitch = Input.pitch,
+                spineBoost = 1f,
+                armL = ArmPose.Rest,
+                armR = ArmPose.Rest,
+                legs = LegPose.Gait,
+            };
+
+            if (!control)
+            {
+                kickPhase = MovePhase.Idle; headbuttPhase = MovePhase.Idle;
+                jumpPrev = kickPrev = headbuttPrev = false;
+                for (int k = 0; k < 2; k++) { hands[k].phase = HandPhase.Idle; hands[k].prev = false; }
+                return pose;
+            }
+
+            // 1. 점프 엣지
+            bool jumpIn = enableMoves && Input.jump;
+            bool jumpEdge = jumpIn && !jumpPrev;
+            jumpPrev = jumpIn;
+            bool feetNow = FootNearGround(Part.LowerLegL) || FootNearGround(Part.LowerLegR);
+            if (jumpEdge && feetNow && jumpCd <= 0f)
+            {
+                pose.jump = true;
+                jumpCd = jumpCooldown;
+            }
+
+            // 2. 발차기·박치기 시퀀스 → 목표 자세
+            float twist = 0f;
+            float leanDeg = 0f;
+            float rollDeg = 0f;
+            Vector3 lunge = Vector3.zero;
+            if (enableMoves)
+            {
+                bool kickEdge = Input.kick && !kickPrev;
+                kickPrev = Input.kick;
+                if (kickEdge && kickPhase == MovePhase.Idle && headbuttPhase == MovePhase.Idle && kickCd <= 0f)
+                {
+                    kickPhase = MovePhase.Windup;
+                    kickT = 0f;
+                    kickAir = !feetNow;
+                    kickLeft = !kickLeft;
+                    kickCd = kickCooldown;
+                    KickCount++;
+                }
+                if (kickPhase != MovePhase.Idle)
+                {
+                    kickT += dt;
+                    switch (kickPhase)
+                    {
+                        case MovePhase.Windup:
+                            if (kickT >= kickWindupTime)
+                            {
+                                kickPhase = MovePhase.Strike; kickT = 0f;
+                                if (kickAir) pose.diveTorqueDir = -1f;
+                            }
+                            break;
+                        case MovePhase.Strike:
+                            if (kickT >= kickStrikeTime) { kickPhase = MovePhase.Recover; kickT = 0f; }
+                            break;
+                        case MovePhase.Recover:
+                            if (kickT >= kickRecoverTime) kickPhase = MovePhase.Idle;
+                            break;
+                    }
+                    if (kickPhase != MovePhase.Idle)
+                    {
+                        if (kickAir)
+                        {
+                            pose.legs = LegPose.Dropkick;
+                            leanDeg = -18f;
+                        }
+                        else
+                        {
+                            float side = kickLeft ? -1f : 1f;
+                            if (kickPhase == MovePhase.Windup)
+                            {
+                                pose.legs = kickLeft ? LegPose.KickChamberL : LegPose.KickChamberR;
+                                leanDeg = -18f; twist += side * 20f;
+                            }
+                            else if (kickPhase == MovePhase.Strike)
+                            {
+                                pose.legs = kickLeft ? LegPose.KickExtendL : LegPose.KickExtendR;
+                                leanDeg = -28f; twist -= side * 35f;
+                            }
+                        }
+                    }
+                }
+
+                bool hbEdge = Input.headbutt && !headbuttPrev;
+                headbuttPrev = Input.headbutt;
+                if (hbEdge && headbuttPhase == MovePhase.Idle && kickPhase == MovePhase.Idle && headbuttCd <= 0f)
+                {
+                    headbuttPhase = MovePhase.Strike;
+                    headbuttT = 0f;
+                    headbuttConnected = false;
+                    headbuttCd = headbuttCooldown;
+                    HeadbuttCount++;
+                    if (!feetNow) pose.diveTorqueDir = 1f;
+                }
+                if (headbuttPhase != MovePhase.Idle)
+                {
+                    headbuttT += dt;
+                    if (headbuttPhase == MovePhase.Strike)
+                    {
+                        leanDeg = headbuttForwardDeg;
+                        pose.headPitchDeg = 30f;
+                        pose.spineBoost = 2.4f;
+                        if (headbuttT >= headbuttStrikeTime) { headbuttPhase = MovePhase.Recover; headbuttT = 0f; }
+                    }
+                    else
+                    {
+                        if (!headbuttConnected) leanDeg = headbuttForwardDeg * 0.5f;
+                        if (headbuttT >= headbuttRecoverTime) headbuttPhase = MovePhase.Idle;
+                    }
+                }
+            }
+            else
+            {
+                kickPhase = MovePhase.Idle; headbuttPhase = MovePhase.Idle;
+                kickPrev = headbuttPrev = false;
+            }
+
+            // 3. 양손 펀치·잡기·만세 시퀀스 → ArmPose + 상체 비틀기/숙임
+            pose.lift = Input.raise;
+            AdvanceHandInput(hands[0], Input.handL, Input.raise, dt, ref pose.armL, ref pose.gripL, ref twist, ref leanDeg, ref rollDeg, ref lunge);
+            AdvanceHandInput(hands[1], Input.handR, Input.raise, dt, ref pose.armR, ref pose.gripR, ref twist, ref leanDeg, ref rollDeg, ref lunge);
+
+            if (animLayer && whiffTimer > 0f)
+            {
+                whiffTimer -= dt;
+                leanDeg = Mathf.Max(leanDeg, punchCommitLeanDeg * 1.4f);
+                lunge = whiffDir * punchStepSpeed;
+            }
+
+            pose.chestPitchDeg = leanDeg;
+            pose.chestTwistDeg = twist;
+            pose.chestRollDeg = rollDeg;
+            pose.lungeVel = lunge;
+            return pose;
+        }
+
+        void AdvanceHandInput(Hand h, bool pressed, bool raise, float dt, ref ArmPose armPose, ref bool wantGrip, ref float twist, ref float leanDeg, ref float rollDeg, ref Vector3 lunge)
+        {
+            bool edge = pressed && !h.prev;
+            h.prev = pressed;
+            if (edge)
+            {
+                h.phase = HandPhase.Windup;
+                h.t = 0f;
+                h.connected = false;
+                h.target = PickTarget(h);
+                h.far = 0f;
+                if (h.target != null && enableReachAdjust)
+                {
+                    float surf = (h.target.position - Shoulder(h)).magnitude - PartRadius(h.target);
+                    h.far = Mathf.Clamp01((surf - armLength * 0.9f) / farRange);
+                }
+            }
+            h.t += dt;
+            if (h.phase == HandPhase.Windup || h.phase == HandPhase.Strike) lastOwnPunchTime = SimTime;
+            switch (h.phase)
+            {
+                case HandPhase.Windup:
+                    if (h.t >= windupTime) { h.phase = HandPhase.Strike; h.t = 0f; PunchCount++; }
+                    break;
+                case HandPhase.Strike:
+                    if (h.t >= strikeTime) { h.phase = pressed ? HandPhase.Reach : HandPhase.Recover; h.t = 0f; }
+                    break;
+                case HandPhase.Reach:
+                    if (!pressed) { h.phase = HandPhase.Recover; h.t = 0f; }
+                    break;
+                case HandPhase.Recover:
+                    if (h.t >= recoverTime) h.phase = HandPhase.Idle;
+                    break;
+            }
+
+            float side = h.left ? -1f : 1f;
+            bool punching = h.phase == HandPhase.Windup || h.phase == HandPhase.Strike;
+            if (punching && enableReachAdjust && h.target != null)
+            {
+                leanDeg += reachLeanDeg * h.far;
+                if (h.far > 0f) lunge += Flat(h.target.position - Body[Part.Hips].position) * (lungeSpeed * h.far);
+            }
+            if (animLayer && h.phase == HandPhase.Windup)
+            {
+                if (punchWindupLeanDeg != 0f) leanDeg = Mathf.Min(leanDeg, -punchWindupLeanDeg);
+                if (punchRollDeg != 0f) rollDeg -= side * punchRollDeg * 0.6f;
+            }
+            if (animLayer && h.phase == HandPhase.Strike)
+            {
+                Vector3 dir = h.target != null ? Flat(h.target.position - Body[Part.Hips].position) : facing;
+                leanDeg = Mathf.Max(leanDeg, punchCommitLeanDeg);
+                if (punchRollDeg != 0f) rollDeg += side * punchRollDeg;
+                lunge += dir * punchStepSpeed;
+                if (h.t + dt >= strikeTime && !h.connected) { whiffTimer = whiffCarryTime; whiffDir = dir; Whiffs++; }
+            }
+
+            if (raise && !punching)
+            {
+                armPose = ArmPose.Raise;
+                wantGrip = h.phase == HandPhase.Reach;
+                return;
+            }
+            switch (h.phase)
+            {
+                case HandPhase.Windup:
+                    armPose = ArmPose.Windup;
+                    twist += side * (animLayer ? punchTwistBackDeg : torsoTwistDeg * 0.75f);
+                    break;
+                case HandPhase.Strike:
+                    armPose = ArmPose.Strike;
+                    twist -= side * (animLayer ? punchTwistDeg : torsoTwistDeg);
+                    break;
+                case HandPhase.Reach:
+                    armPose = ArmPose.Reach;
+                    wantGrip = true;
+                    break;
+                default:
+                    armPose = ArmPose.Rest;
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// [하위 계층] 목표 자세(PoseTarget)만을 받아 물리 제약(MuscleCap·지면 반력·FixedJoint·뉴턴 충돌 KO) 안에서 몸을 구동한다.
+        /// </summary>
+        public void StepPose(PoseTarget pose, float dt)
+        {
+            LastPose = pose;
+            currentPitch = pose.pitch;
+            activeLegPose = pose.legs;
+
             SimTime += dt;
             ResolveContacts(true);
             if (protectTimer > 0f) protectTimer -= dt;
-            if (jumpCd > 0f) jumpCd = Mathf.Max(0f, jumpCd - dt);
             if (jumpAirTimer > 0f) jumpAirTimer = Mathf.Max(0f, jumpAirTimer - dt);
             if (diveTimer > 0f) diveTimer = Mathf.Max(0f, diveTimer - dt);
-            if (kickCd > 0f) kickCd = Mathf.Max(0f, kickCd - dt);
-            if (headbuttCd > 0f) headbuttCd = Mathf.Max(0f, headbuttCd - dt);
             Concussion = Mathf.Max(0f, Concussion - concussionDecay * dt);
 
             UpdateBodyState(dt);
@@ -749,14 +1010,13 @@ namespace RagdollFight.Proto
             Vector3 com = Com();
             if (dt > 0f && SimTime > dt)
             {
-                // 순간 충격(펀치·부딪힘)은 제외: 지면 마찰로 버틸 수 있는 크기까지만 (지속적으로 미는·당기는 힘만 기울기에 반영)
                 Vector3 fExt = Vector3.ClampMagnitude(Flat3((vCom - vComPrev) / dt) * M - fHPrev, mu * M * (-Physics.gravity.y));
                 fExtFilt = Vector3.Lerp(fExtFilt, fExt, Mathf.Clamp01(dt / leanTau));
             }
             vComPrev = vCom;
             ExternalForce = fExtFilt;
 
-            // ── 접촉 → 지지 영역 (발 + 바닥에 닿은 다른 부위). 서기와 일어나기를 같은 규칙으로 ──
+            // ── 접촉 → 지지 영역 ──
             bool footL = FootNearGround(Part.LowerLegL), footR = FootNearGround(Part.LowerLegR);
             FeetGrounded = footL || footR;
             supportPts.Clear();
@@ -775,19 +1035,16 @@ namespace RagdollFight.Proto
             bool hipRay = Physics.Raycast(hips.position, Vector3.down, out var hit, Body.RestHipHeight + 0.35f,
                 ~(1 << Ragdoll.FighterLayer), QueryTriggerInteraction.Ignore);
             float hipH = hipRay ? hit.distance : Body.RestHipHeight + 0.35f;
-            // KO가 아니면 발 접지 시 항상 완전한 지지력·직립 유지 (기울기로 지지력을 깎거나 눕히지 않음)
-            // 발이 떠 있고 몸/팔만 바닥에 닿은 경우(KO 기상 직후 등)에만 바닥 지지로 일어섬
             float feetFactor = feetN > 0 ? 1f : 0f;
             GetUpWeight = !ko && feetN == 0 && LimbsOnGround ? 1f : 0f;
             float capG = ko ? 0f : feetN > 0 ? maxSupportG : (LimbsOnGround ? limbSupportG : 0f);
             Grounded = hipRay && capG > 0f;
 
-            // 자세: 입력 웅크리기(pitch < 0)만 반영 (기울어짐·넘어짐 강제 웅크림 없음)
-            float crouchIn = control && FeetGrounded ? Mathf.Clamp01(-Input.pitch) : 0f;
+            float crouchIn = control && FeetGrounded ? Mathf.Clamp01(-pose.pitch) : 0f;
             float down = crouchIn;
 
-            Vector3 aimWorld = new Vector3(Input.aim.x, 0f, Input.aim.y);
-            Vector3 moveWorld = control ? Vector3.ClampMagnitude(new Vector3(Input.move.x, 0f, Input.move.y), 1f) : Vector3.zero;
+            Vector3 aimWorld = new Vector3(pose.aim.x, 0f, pose.aim.y);
+            Vector3 moveWorld = control ? Vector3.ClampMagnitude(new Vector3(pose.move.x, 0f, pose.move.y), 1f) : Vector3.zero;
             Vector3 lookDir = aimWorld.sqrMagnitude > 0.01f ? aimWorld : moveWorld;
             if (control && lookDir.sqrMagnitude > 0.01f) facing = Vector3.RotateTowards(facing, lookDir.normalized, turnSpeed * dt, 0f);
             facing = Flat(facing);
@@ -795,28 +1052,32 @@ namespace RagdollFight.Proto
             SupportN = 0f;
             TiltSaturation = 0f;
             Vector3 fH = Vector3.zero;
-            // 점프: KO가 아니고 발 접지 시 도약 (스태미나·기울기 제한 없음)
-            bool jumpIn = enableMoves && control && Input.jump;
-            bool jumpEdge = jumpIn && !jumpPrev;
-            jumpPrev = jumpIn;
-            if (jumpEdge && Grounded && FeetGrounded && jumpCd <= 0f)
+            // 점프 펄스 (접지 시)
+            if (control && pose.jump && Grounded && FeetGrounded)
             {
                 Vector3 dv = Vector3.up * jumpSpeed + moveWorld * jumpForwardBoost;
                 foreach (var rb in Body.bodies) rb.AddForce(dv * rb.mass, ForceMode.Impulse);
                 ApplyToGround(hit, -dv * M);
-                jumpCd = jumpCooldown;
                 jumpAirTimer = 0.22f;
                 JumpCount++;
+            }
+            // 공중 다이빙 자세 회전 펄스 (+1 = 앞 다이빙 박치기, -1 = 뒤 드롭킥)
+            if (control && !FeetGrounded && diveTimer <= 0f && Mathf.Abs(pose.diveTorqueDir) > 0.1f)
+            {
+                Vector3 dir = Opponent != null ? Flat(Opponent.Com() - Com()) : facing;
+                Vector3 pitchAxis = Vector3.Cross(Vector3.up, dir);
+                float sgn = Mathf.Sign(pose.diveTorqueDir);
+                Body[Part.Hips].AddTorque(pitchAxis * (sgn > 0f ? 50f : -45f), ForceMode.Impulse);
+                Body[Part.Chest].AddTorque(pitchAxis * (sgn > 0f ? 55f : -45f), ForceMode.Impulse);
+                diveTimer = sgn > 0f ? 0.30f : 0.35f;
             }
             if (jumpAirTimer > 0f || diveTimer > 0f) Grounded = false;
             if (!Grounded) GaitActive = false;
             if (Grounded)
             {
-                // 원칙 2: 수직 지지력 (지면 반력 대리), 상한 = 접촉 부위에 따라
                 float targetH = Body.RestHipHeight - crouchDepth * down;
                 float acc = g + hoverSpring * (targetH - hipH) - hoverDamper * vCom.y;
                 acc = Mathf.Clamp(acc, 0f, capG * g);
-                // 들고 있는 상대의 무게(들기 반작용의 아래 성분)는 다리가 추가로 받침
                 SupportN = acc * M + liftLoadPrev * Mathf.Max(feetFactor, GetUpWeight);
                 GaitActive = gaitMode && control && feetN > 0;
                 if (GaitActive)
@@ -834,7 +1095,6 @@ namespace RagdollFight.Proto
                 float groundY = hips.position.y - hipH;
                 float comH0 = Mathf.Max(0.1f, com.y - groundY);
 
-                // 원칙 2: 수평 지면력 (발로만), |F| ≤ μN
                 if (feetN > 0)
                 {
                     Vector3 vH = new Vector3(vCom.x, 0f, vCom.z);
@@ -843,7 +1103,6 @@ namespace RagdollFight.Proto
                     fH = Vector3.ClampMagnitude(fH, mu * SupportN * feetFactor);
                     if (GaitActive && moveForceAtFoot)
                     {
-                        // 이동 힘은 딛은 발에서 (가속하면 몸이 뒤로 젖혀지는 반작용 포함)
                         Vector3 fpt = Vector3.zero; int nst = 0;
                         foreach (var f in feet) if (f.stance) { fpt += f.planted; nst++; }
                         if (nst > 0) hips.AddForceAtPosition(fH, fpt / nst, ForceMode.Force);
@@ -853,15 +1112,10 @@ namespace RagdollFight.Proto
                     ApplyToGround(hit, -fH);
                 }
 
-                // 힘 방향 기울이기: 외력(상대가 밀고 당김) F_ext를 버티는 동안 반대쪽으로 tanθ = |F_ext|/N 만큼 기울임
-                // 외력 추정 = M·a_com − (지난 스텝 지면 수평력). 걷기 가속처럼 내가 낸 힘은 제외됨
-                // 손 하중(잡기 joint가 실제로 받는 힘)은 작용점 기준으로 따로: 발 중앙 기준 모멘트 균형
-                //   M·g·x_com = Σ (x_hand·F_y − h_hand·F_h) → 수평으로 당기면 반대로, 앞에 매달린 무게는 뒤로 기울임
                 Vector3 c0 = FeetCenterOr(com);
                 Vector3 gripX = Vector3.zero, gripFH = Vector3.zero;
                 foreach (var hh in hands)
                 {
-                    // 들기 중에는 제외: 들기 보조가 반작용·다리 하중을 따로 처리하고, 손 joint 힘은 보조력에 끌린 값이라 반대로 기울게 됨
                     if (hh.grip == null || !enableGripLean || IsLifting) continue;
                     Vector3 Fg = -hh.grip.currentForce * gripForceSign;
                     Vector3 rp = FistTip(hh.left) - c0; float hh0 = FistTip(hh.left).y - groundY; rp.y = 0f;
@@ -878,13 +1132,11 @@ namespace RagdollFight.Proto
                 Vector3 upTarget = (Vector3.up + leanTan).normalized;
                 if (animLayer && feetN > 0)
                 {
-                    // 뒤뚱 걷기: 딛는 발 쪽으로 골반을 좌우로 기울임
                     Vector3 sideAx = Vector3.Cross(Vector3.up, facing);
                     float wd = Sway() * waddleDeg * walkSpeed01 * Mathf.Deg2Rad;
                     upTarget = (upTarget + sideAx * Mathf.Tan(wd)).normalized;
                 }
 
-                // 원칙 3: 직립·회전 torque. 상한 = 지지력 × 지지 영역 반폭, 무게중심이 (기운 자세 기준) 지지 영역을 벗어나면 감쇠
                 Quaternion target = Quaternion.LookRotation(Vector3.ProjectOnPlane(facing, upTarget), upTarget);
                 Quaternion delta = target * Quaternion.Inverse(hips.rotation);
                 if (delta.w < 0f) { delta.x = -delta.x; delta.y = -delta.y; delta.z = -delta.z; delta.w = -delta.w; }
@@ -912,7 +1164,6 @@ namespace RagdollFight.Proto
                 Vector3 off = com - center - leanTan * comH;
                 off.y = 0f;
                 float fade = Mathf.Clamp01(1f - (off.magnitude - sEff) / sEff);
-                // 무게중심이 발 지지 영역을 벗어난 만큼 짚기·디딤(손·무릎·한 발 내딛기)의 지렛대로 넘어감 (getUpLever 대리)
                 float pushW = Mathf.Max(GetUpWeight, 1f - fade);
                 float tiltCap = SupportN * Mathf.Max(sEff * fade, getUpLever * pushW) * uprightCapScale;
                 float yawCap = mu * SupportN * yawRadius;
@@ -924,32 +1175,28 @@ namespace RagdollFight.Proto
             fHPrev = fH + (GaitActive ? gaitFh : Vector3.zero);
             if (footMat != null)
             {
-                // 걸음으로 딛는 동안만 발이 바닥을 붙잡음. 짚고 일어날 때는 이전처럼 미끄러짐
                 float fr = GaitActive ? footFriction : footFrictionOff;
                 footMat.dynamicFriction = footMat.staticFriction = fr;
                 footMat.frictionCombine = GaitActive ? PhysicsMaterialCombine.Maximum : PhysicsMaterialCombine.Minimum;
             }
 
-            // ── 원칙 1: 이하 전부 관절 drive ──
+            // ── 관절 목표 자세 구동 (하체 · 팔 · 상체 · 머리) ──
             Vector3 vHc = new Vector3(vCom.x, 0f, vCom.z);
             float speed = vHc.magnitude;
             float speed01 = Mathf.Clamp01(speed / moveSpeed);
             walkSpeed01 = Grounded ? speed01 : 0f;
             walkPhase = (walkPhase + dt * speed * Mathf.PI * 2f / strideLength) % (Mathf.PI * 2f);
-            float swing = Mathf.Sin(walkPhase), lift = Mathf.Cos(walkPhase);
+            float swing = Mathf.Sin(walkPhase), liftCos = Mathf.Cos(walkPhase);
             float ls = legStrength * muscle;
-            if (GaitActive)
-            {
-                GaitLegs(dt, ls);
-            }
+            if (GaitActive) GaitLegs(dt, ls);
             else if (Grounded || LimbsOnGround)
             {
                 float amp = control ? 45f * speed01 : 0f;
                 float thigh = -60f * down, knee = 100f * down;
                 Drive(Part.UpperLegL, Quaternion.Euler(thigh - amp * swing, 0f, 0f), ls);
-                Drive(Part.LowerLegL, Quaternion.Euler(knee + amp * 1.3f * Mathf.Max(0f, lift), 0f, 0f), ls);
+                Drive(Part.LowerLegL, Quaternion.Euler(knee + amp * 1.3f * Mathf.Max(0f, liftCos), 0f, 0f), ls);
                 Drive(Part.UpperLegR, Quaternion.Euler(thigh + amp * swing, 0f, 0f), ls);
-                Drive(Part.LowerLegR, Quaternion.Euler(knee + amp * 1.3f * Mathf.Max(0f, -lift), 0f, 0f), ls);
+                Drive(Part.LowerLegR, Quaternion.Euler(knee + amp * 1.3f * Mathf.Max(0f, -liftCos), 0f, 0f), ls);
             }
             else
             {
@@ -958,173 +1205,144 @@ namespace RagdollFight.Proto
                 Drive(Part.UpperLegR, Quaternion.Euler(-30f, 0f, 0f), ls);
                 Drive(Part.LowerLegR, Quaternion.Euler(60f, 0f, 0f), ls);
             }
+            if (control && pose.legs != LegPose.Gait) ApplyLegPose(pose.legs, muscle);
 
             UpdateStamina(dt);
-            float twist = 0f;
-            punchLeanDeg = 0f;
-            punchRollNow = 0f;
-            lungeVel = Vector3.zero;
-            // 발차기·박치기 상태 갱신
-            UpdateKickAndHeadbutt(dt, control, muscle, ref twist);
             capScaleNow = muscle;
-            raiseNow = control && Input.raise;
+            raiseNow = control && pose.lift;
             if (raiseNow) capScaleNow *= liftCapScale;
-            twist += UpdateHand(hands[0], control && Input.handL, dt, muscle);
-            twist += UpdateHand(hands[1], control && Input.handR, dt, muscle);
+            DriveArmPose(hands[0], control ? pose.armL : ArmPose.Rest, control && pose.gripL, muscle, -1f);
+            DriveArmPose(hands[1], control ? pose.armR : ArmPose.Rest, control && pose.gripR, muscle, 1f);
             capScaleNow = muscle;
             UpdateLift(dt, control, moveWorld);
-            lungeVelPrev = Vector3.ClampMagnitude(lungeVel, lungeSpeed);
-            float lean = Mathf.Clamp(punchLeanDeg, -55f, Mathf.Max(reachLeanDeg, headbuttForwardDeg));
-            float twistCap = torsoTwistDeg;
+
+            lungeVelPrev = Vector3.ClampMagnitude(pose.lungeVel, lungeSpeed);
+            float lean = Mathf.Clamp(pose.chestPitchDeg, -55f, Mathf.Max(reachLeanDeg, headbuttForwardDeg));
+            float twist = pose.chestTwistDeg;
+            float twistCap = animLayer ? Mathf.Max(punchTwistDeg, walkTwistDeg) : torsoTwistDeg;
             if (animLayer)
             {
-                // 헛친 펀치 쏠림 유지
-                if (whiffTimer > 0f)
-                {
-                    whiffTimer -= dt;
-                    punchLeanDeg = Mathf.Max(punchLeanDeg, punchCommitLeanDeg * 1.4f);
-                    if (control) lungeVelPrev = whiffDir * punchStepSpeed;
-                }
-                lean = punchLeanDeg;
-                twistCap = Mathf.Max(punchTwistDeg, walkTwistDeg);
                 twist += Sway() * walkTwistDeg * walkSpeed01;
                 lean += Mathf.Sin(SimTime * breatheHz * Mathf.PI * 2f) * breatheDeg * (1f - walkSpeed01);
             }
-            float hbBoost = headbuttPhase == MovePhase.Strike ? 2.4f : 1f;
-            float headPitch = headbuttPhase == MovePhase.Strike ? 30f : 0f;
-            Drive(Part.Chest, Quaternion.Euler(crouchChestBend * crouchIn + lean, Mathf.Clamp(twist, -twistCap, twistCap), punchRollNow), muscle * spineStrength * hbBoost, spineDamperScale);
-            Drive(Part.Head, Quaternion.Euler(headPitch, 0f, 0f), muscle * headStrength * hbBoost, headDamperScale);
+            float spBoost = pose.spineBoost > 0f ? pose.spineBoost : 1f;
+            Drive(Part.Chest, Quaternion.Euler(crouchChestBend * crouchIn + lean, Mathf.Clamp(twist, -twistCap, twistCap), pose.chestRollDeg), muscle * spineStrength * spBoost, spineDamperScale);
+            Drive(Part.Head, Quaternion.Euler(pose.headPitchDeg, 0f, 0f), muscle * headStrength * spBoost, headDamperScale);
         }
 
-        void UpdateKickAndHeadbutt(float dt, bool control, float muscle, ref float twist)
+        void ApplyLegPose(LegPose lp, float muscle)
         {
-            if (!control || !enableMoves)
+            float savedCap = capScaleNow;
+            capScaleNow = muscle * kickCapScale;
+            float ks = kickStrength * muscle;
+            switch (lp)
             {
-                kickPhase = MovePhase.Idle; headbuttPhase = MovePhase.Idle;
-                kickPrev = headbuttPrev = false;
+                case LegPose.KickChamberL:
+                    Drive(Part.UpperLegL, Quaternion.Euler(-45f, 0f, 0f), ks, 0.5f);
+                    Drive(Part.LowerLegL, Quaternion.Euler(120f, 0f, 0f), ks, 0.5f);
+                    break;
+                case LegPose.KickExtendL:
+                    Drive(Part.UpperLegL, Quaternion.Euler(-115f, 0f, 0f), ks, 0.1f);
+                    Drive(Part.LowerLegL, Quaternion.Euler(5f, 0f, 0f), ks, 0.1f);
+                    break;
+                case LegPose.KickChamberR:
+                    Drive(Part.UpperLegR, Quaternion.Euler(-45f, 0f, 0f), ks, 0.5f);
+                    Drive(Part.LowerLegR, Quaternion.Euler(120f, 0f, 0f), ks, 0.5f);
+                    break;
+                case LegPose.KickExtendR:
+                    Drive(Part.UpperLegR, Quaternion.Euler(-115f, 0f, 0f), ks, 0.1f);
+                    Drive(Part.LowerLegR, Quaternion.Euler(5f, 0f, 0f), ks, 0.1f);
+                    break;
+                case LegPose.Dropkick:
+                    Drive(Part.UpperLegL, Quaternion.Euler(-95f, 0f, 0f), ks, 0.15f);
+                    Drive(Part.LowerLegL, Quaternion.Euler(5f, 0f, 0f), ks, 0.15f);
+                    Drive(Part.UpperLegR, Quaternion.Euler(-95f, 0f, 0f), ks, 0.15f);
+                    Drive(Part.LowerLegR, Quaternion.Euler(5f, 0f, 0f), ks, 0.15f);
+                    break;
+            }
+            capScaleNow = savedCap;
+        }
+
+        void DriveArmPose(Hand h, ArmPose armPose, bool wantGrip, float muscle, float side)
+        {
+            if (h.grip == null && h.gripTarget != null) { h.gripTarget = null; GripBreaks++; }
+            if (State == BodyState.KO)
+            {
+                Release(h);
+                IdlePose(h, muscle);
                 return;
             }
-            bool kickEdge = Input.kick && !kickPrev;
-            kickPrev = Input.kick;
-            if (kickEdge && kickPhase == MovePhase.Idle && headbuttPhase == MovePhase.Idle && kickCd <= 0f)
+            if (!wantGrip && h.grip != null) Release(h);
+
+            float baseCap = capScaleNow;
+            bool highCap = armPose == ArmPose.Windup || armPose == ArmPose.Strike;
+            capScaleNow = baseCap * (highCap ? punchCapScale : 1f);
+            float armScale = muscle;
+
+            switch (armPose)
             {
-                kickPhase = MovePhase.Windup;
-                kickT = 0f;
-                kickAir = !FeetGrounded;
-                kickLeft = !kickLeft;
-                kickCd = kickCooldown;
-                KickCount++;
-            }
-            if (kickPhase != MovePhase.Idle)
-            {
-                kickT += dt;
-                switch (kickPhase)
-                {
-                    case MovePhase.Windup:
-                        if (kickT >= kickWindupTime)
-                        {
-                            kickPhase = MovePhase.Strike; kickT = 0f;
-                            if (kickAir)
-                            {
-                                // 공중 드롭킥: 별도 추진 없이 이동+점프 운동량을 유지한 채 몸만 뒤로 수평 눕힘
-                                Vector3 dir = Opponent != null ? Flat(Opponent.Com() - Com()) : facing;
-                                Vector3 pitchAxis = Vector3.Cross(Vector3.up, dir);
-                                Body[Part.Hips].AddTorque(-pitchAxis * 45f, ForceMode.Impulse);
-                                Body[Part.Chest].AddTorque(-pitchAxis * 45f, ForceMode.Impulse);
-                                diveTimer = 0.35f;
-                            }
-                        }
-                        break;
-                    case MovePhase.Strike:
-                        if (kickT >= kickStrikeTime) { kickPhase = MovePhase.Recover; kickT = 0f; }
-                        break;
-                    case MovePhase.Recover:
-                        if (kickT >= kickRecoverTime) kickPhase = MovePhase.Idle;
-                        break;
-                }
-                if (kickPhase != MovePhase.Idle)
-                {
-                    float savedCap = capScaleNow;
-                    capScaleNow = muscle * kickCapScale;
-                    float ks = kickStrength * muscle;
-                    if (kickAir)
+                case ArmPose.Raise:
+                    if (wantGrip && h.grip == null && !Exhausted && GripCount > 0 && Opponent != null)
                     {
-                        float up = kickPhase == MovePhase.Strike ? -95f : -45f;
-                        float kn = kickPhase == MovePhase.Strike ? 5f : 75f;
-                        Drive(Part.UpperLegL, Quaternion.Euler(up, 0f, 0f), ks, 0.15f);
-                        Drive(Part.LowerLegL, Quaternion.Euler(kn, 0f, 0f), ks, 0.15f);
-                        Drive(Part.UpperLegR, Quaternion.Euler(up, 0f, 0f), ks, 0.15f);
-                        Drive(Part.LowerLegR, Quaternion.Euler(kn, 0f, 0f), ks, 0.15f);
-                        punchLeanDeg = -18f; // 골반 자체가 수평으로 누우므로 상체는 일직선 유지
+                        Vector3 pt = AttractPoint(h, out Vector3 ap) ? ap : Opponent.Body[Part.Chest].position;
+                        AimArmAt(h, pt, reachStrength * armScale);
+                        TryGrab(h);
                     }
                     else
                     {
-                        Part u = kickLeft ? Part.UpperLegL : Part.UpperLegR;
-                        Part l = kickLeft ? Part.LowerLegL : Part.LowerLegR;
-                        float side = kickLeft ? -1f : 1f;
-                        if (kickPhase == MovePhase.Windup)
-                        {
-                            Drive(u, Quaternion.Euler(-45f, 0f, 0f), ks, 0.5f);
-                            Drive(l, Quaternion.Euler(120f, 0f, 0f), ks, 0.5f);
-                            punchLeanDeg = -18f;
-                            twist += side * 20f;
-                        }
-                        else if (kickPhase == MovePhase.Strike)
-                        {
-                            Drive(u, Quaternion.Euler(-115f, 0f, 0f), ks, 0.1f);
-                            Drive(l, Quaternion.Euler(5f, 0f, 0f), ks, 0.1f);
-                            punchLeanDeg = -28f;
-                            twist -= side * 35f;
-                        }
-                        else
-                        {
-                            Drive(u, Quaternion.Euler(-25f, 0f, 0f), ks * 0.5f, 1f);
-                            Drive(l, Quaternion.Euler(35f, 0f, 0f), ks * 0.5f, 1f);
-                        }
+                        Drive(h.upper, Quaternion.Euler(-(180f - raiseForwardDeg), 0f, 0f), reachStrength * armScale, 1f);
+                        Drive(h.lower, Quaternion.identity, reachStrength * armScale, 1f);
+                        if (wantGrip && h.grip == null && !Exhausted) TryGrab(h);
                     }
-                    capScaleNow = savedCap;
-                }
-            }
+                    break;
 
-            // 박치기: 별도 추진 없이 자세 전환만 (지상 = 스탠딩 박치기, 달리기+점프 중 = 다이빙 박치기)
-            bool hbEdge = Input.headbutt && !headbuttPrev;
-            headbuttPrev = Input.headbutt;
-            if (hbEdge && headbuttPhase == MovePhase.Idle && kickPhase == MovePhase.Idle && headbuttCd <= 0f)
-            {
-                headbuttPhase = MovePhase.Strike;
-                headbuttT = 0f;
-                headbuttConnected = false;
-                headbuttCd = headbuttCooldown;
-                HeadbuttCount++;
-                if (!FeetGrounded)
-                {
-                    // 공중 박치기: 이동+점프 운동량을 유지한 채 몸 전체만 앞으로 수평 눕힘
-                    Vector3 hdir = Opponent != null ? Flat(Opponent.Body[Part.Head].position - Body[Part.Head].position) : facing;
-                    Vector3 pitchAxis = Vector3.Cross(Vector3.up, hdir);
-                    Body[Part.Hips].AddTorque(pitchAxis * 50f, ForceMode.Impulse);
-                    Body[Part.Chest].AddTorque(pitchAxis * 55f, ForceMode.Impulse);
-                    diveTimer = 0.30f;
-                }
+                case ArmPose.Windup:
+                    if (DirectPose) h.target = PickTarget(h);
+                    if (animLayer && punchHorizontal)
+                    {
+                        Vector3 fw = Flat(facing).normalized, outW = Vector3.Cross(Vector3.up, fw) * side;
+                        Vector3 d = Quaternion.AngleAxis(-side * hookFwdDeg, Vector3.up) * outW;
+                        d = (d + Vector3.up * Mathf.Tan(hookUpDeg * Mathf.Deg2Rad)).normalized;
+                        DriveUpperHinge(h, d, fw, punchStrength * armScale, 1f);
+                        Drive(h.lower, Quaternion.Euler(-hookElbowDeg, 0f, 0f), punchStrength * armScale);
+                    }
+                    else if (animLayer)
+                    {
+                        Drive(h.upper, Quaternion.Euler(-guardShoulderDeg * 0.5f, 0f, side * guardOutDeg), punchStrength * armScale);
+                        Drive(h.lower, Quaternion.Euler(-punchPullElbowDeg, 0f, 0f), punchStrength * armScale);
+                    }
+                    else
+                    {
+                        DriveUpper(h, ArmTargetDir(h), windupDropDeg, punchStrength * armScale, 1f);
+                        Drive(h.lower, Quaternion.Euler(-windupElbowDeg, 0f, 0f), punchStrength * armScale);
+                    }
+                    break;
+
+                case ArmPose.Strike:
+                    if (DirectPose) h.target = PickTarget(h);
+                    if (animLayer && punchHorizontal) StrikeIKHorizontal(h, side, punchStrength * armScale, strikeDamperScale);
+                    else if (animLayer && punchArmIK) StrikeIK(h, punchStrength * armScale, strikeDamperScale);
+                    else AimArm(h, punchStrength * armScale, strikeDamperScale);
+                    break;
+
+                case ArmPose.Reach:
+                    if (h.grip == null && AttractPoint(h, out Vector3 ap2)) AimArmAt(h, ap2, reachStrength * armScale);
+                    else if (h.grip != null && enableGripHold) AimArmAt(h, FistTip(h.left), reachStrength * armScale);
+                    else AimArm(h, reachStrength * armScale, 1f);
+                    if (wantGrip && h.grip == null && !Exhausted) TryGrab(h);
+                    break;
+
+                default:
+                    if (animLayer) GuardPose(h, h.phase == HandPhase.Recover ? muscle * 2f : muscle, side);
+                    else IdlePose(h, h.phase == HandPhase.Recover ? muscle * 3f : muscle);
+                    break;
             }
-            if (headbuttPhase != MovePhase.Idle)
-            {
-                headbuttT += dt;
-                if (headbuttPhase == MovePhase.Strike)
-                {
-                    punchLeanDeg = headbuttForwardDeg;
-                    if (headbuttT >= headbuttStrikeTime) { headbuttPhase = MovePhase.Recover; headbuttT = 0f; }
-                }
-                else
-                {
-                    if (!headbuttConnected) punchLeanDeg = headbuttForwardDeg * 0.5f;
-                    if (headbuttT >= headbuttRecoverTime) headbuttPhase = MovePhase.Idle;
-                }
-            }
+            capScaleNow = baseCap;
         }
 
         // ───────────────────────── 들기 (Gang Beasts식 보조 힘, 운동량 보존) ─────────────────────────
 
-        bool liftingPrev;
+        bool raiseNow;
         float liftLoadPrev;
         public bool IsLifting { get; private set; }
 
@@ -1302,6 +1520,16 @@ namespace RagdollFight.Proto
         /// <summary>rb가 이 선수의 타격 부위(주먹·발·머리)이고 타격 단계인지 판정</summary>
         public StrikeKind StrikeKindOf(Rigidbody rb)
         {
+            if (DirectPose)
+            {
+                if (rb == Body[Part.LowerArmL] && LastPose.armL == ArmPose.Strike) return StrikeKind.Punch;
+                if (rb == Body[Part.LowerArmR] && LastPose.armR == ArmPose.Strike) return StrikeKind.Punch;
+                if (LastPose.legs == LegPose.Dropkick && (rb == Body[Part.LowerLegL] || rb == Body[Part.LowerLegR])) return StrikeKind.Kick;
+                if (LastPose.legs == LegPose.KickExtendL && rb == Body[Part.LowerLegL]) return StrikeKind.Kick;
+                if (LastPose.legs == LegPose.KickExtendR && rb == Body[Part.LowerLegR]) return StrikeKind.Kick;
+                if (LastPose.chestPitchDeg >= headbuttForwardDeg * 0.7f && rb == Body[Part.Head]) return StrikeKind.Headbutt;
+                return StrikeKind.None;
+            }
             foreach (var h in hands)
             {
                 if (h == null || Body[h.lower] != rb) continue;
@@ -1386,172 +1614,7 @@ namespace RagdollFight.Proto
             else if (Exhausted && Stamina >= regrabThreshold) Exhausted = false;
         }
 
-        // ───────────────────────── 손 (펀치·잡기) ─────────────────────────
-
-        /// <summary>손 상태 갱신 + 팔 drive. 반환값 = 상체 비틀기 요구 각도 (yaw, 도)</summary>
-        bool raiseNow;
-
-        float UpdateHand(Hand h, bool pressed, float dt, float muscle)
-        {
-            if (h.grip == null && h.gripTarget != null) { h.gripTarget = null; GripBreaks++; } // joint 파손 (breakForce 초과)
-            if (State == BodyState.KO)
-            {
-                Release(h);
-                h.phase = HandPhase.Idle;
-                h.prev = false;
-                IdlePose(h, muscle);
-                return 0f;
-            }
-
-            bool edge = pressed && !h.prev;
-            h.prev = pressed;
-            if (edge)
-            {
-                Release(h);
-                h.phase = HandPhase.Windup;
-                h.t = 0f;
-                h.connected = false;
-                h.target = PickTarget(h);
-                h.far = 0f;
-                if (h.target != null && enableReachAdjust)
-                {
-                    // 펀치 시작 시점 거리로 고정 (상체가 숙여져도 보정이 스스로 지워지지 않게)
-                    bool head = h.target == Opponent.Body[Part.Head];
-                    float surf = (h.target.position - Shoulder(h)).magnitude - PartRadius(h.target);
-                    h.far = Mathf.Clamp01((surf - armLength * 0.9f) / farRange);
-                }
-            }
-            h.t += dt;
-            if (h.phase == HandPhase.Windup || h.phase == HandPhase.Strike) lastOwnPunchTime = SimTime;
-            switch (h.phase)
-            {
-                case HandPhase.Windup:
-                    if (h.t >= windupTime) { h.phase = HandPhase.Strike; h.t = 0f; PunchCount++; }
-                    break;
-                case HandPhase.Strike:
-                    if (h.t >= strikeTime) { h.phase = pressed ? HandPhase.Reach : HandPhase.Recover; h.t = 0f; }
-                    break;
-                case HandPhase.Reach:
-                    if (!pressed) { Release(h); h.phase = HandPhase.Recover; h.t = 0f; }
-                    break;
-                case HandPhase.Recover:
-                    if (h.t >= recoverTime) h.phase = HandPhase.Idle;
-                    break;
-            }
-
-            float armScale = muscle;
-            // 오른손 펀치: 준비 때 오른 어깨를 뒤로(+yaw), 타격 때 앞으로(-yaw). 왼손은 반대
-            float side = h.left ? -1f : 1f;
-            float baseCap = capScaleNow;
-            bool punching = h.phase == HandPhase.Windup || h.phase == HandPhase.Strike;
-            if (punching && enableReachAdjust && h.target != null)
-            {
-                // 목표 거리에 따라 몸이 따라감: 멀면 상체 숙임 + 반 발 전진, 붙었으면 상체를 뒤로
-                punchLeanDeg += reachLeanDeg * h.far;
-                if (h.far > 0f) lungeVel += Flat(h.target.position - Body[Part.Hips].position) * (lungeSpeed * h.far);
-            }
-            if (animLayer && h.phase == HandPhase.Windup)
-            {
-                if (punchWindupLeanDeg != 0f) punchLeanDeg = Mathf.Min(punchLeanDeg, -punchWindupLeanDeg);
-                if (punchRollDeg != 0f) punchRollNow -= side * punchRollDeg * 0.6f;
-            }
-            if (animLayer && h.phase == HandPhase.Strike)
-            {
-                // 펀치마다 몸을 실음: 숙이며 반 발 전진 + 좌우 롤. 끝까지 안 맞으면 앞으로 쏠림 (whiff)
-                Vector3 dir = h.target != null ? Flat(h.target.position - Body[Part.Hips].position) : facing;
-                punchLeanDeg = Mathf.Max(punchLeanDeg, punchCommitLeanDeg);
-                if (punchRollDeg != 0f) punchRollNow += side * punchRollDeg;
-                lungeVel += dir * punchStepSpeed;
-                if (h.t + dt >= strikeTime && !h.connected) { whiffTimer = whiffCarryTime; whiffDir = dir; Whiffs++; }
-            }
-            capScaleNow = baseCap * (punching ? punchCapScale : 1f);
-            float tw = DriveHand(h, armScale, muscle, side);
-            capScaleNow = baseCap;
-            return tw;
-        }
-
-        float DriveHand(Hand h, float armScale, float muscle, float side)
-        {
-            // 만세: 펀치 중이 아닌 팔은 머리 위로 (잡고 있으면 잡은 채로).
-            // 단, 한 손이 이미 상대를 잡고 있고 다른 손은 잡기 버튼을 누른 채 아직 못 잡았으면 허공에 올리지 않고 상대를 향해 뻗어 두 손 잡기
-            if (raiseNow && h.phase != HandPhase.Windup && h.phase != HandPhase.Strike)
-            {
-                if (h.phase == HandPhase.Reach && h.grip == null && !Exhausted && GripCount > 0 && Opponent != null)
-                {
-                    Vector3 pt = AttractPoint(h, out Vector3 ap) ? ap : Opponent.Body[Part.Chest].position;
-                    AimArmAt(h, pt, reachStrength * armScale);
-                    TryGrab(h);
-                    return 0f;
-                }
-                // 가슴 기준 앞으로 (180 − raiseForwardDeg)도 휘둘러 올림. 월드 방향 기준이면 180° 근처에서 회전 경로가 뒤로 뒤집힘
-                Drive(h.upper, Quaternion.Euler(-(180f - raiseForwardDeg), 0f, 0f), reachStrength * armScale, 1f);
-                Drive(h.lower, Quaternion.identity, reachStrength * armScale, 1f);
-                if (h.phase == HandPhase.Reach && h.grip == null && !Exhausted) TryGrab(h);
-                return 0f;
-            }
-            if (animLayer)
-            {
-                switch (h.phase)
-                {
-                    case HandPhase.Windup:
-                        if (punchHorizontal)
-                        {
-                            Vector3 fw = Flat(facing).normalized, outW = Vector3.Cross(Vector3.up, fw) * side;
-                            Vector3 d = Quaternion.AngleAxis(-side * hookFwdDeg, Vector3.up) * outW;
-                            d = (d + Vector3.up * Mathf.Tan(hookUpDeg * Mathf.Deg2Rad)).normalized;
-                            DriveUpperHinge(h, d, fw, punchStrength * armScale, 1f);
-                            Drive(h.lower, Quaternion.Euler(-hookElbowDeg, 0f, 0f), punchStrength * armScale);
-                            return side * punchTwistBackDeg;
-                        }
-                        // 주먹을 가슴 쪽으로 끌어당기고 어깨를 뒤로 (상체 비틀기)
-                        Drive(h.upper, Quaternion.Euler(-guardShoulderDeg * 0.5f, 0f, side * guardOutDeg), punchStrength * armScale);
-                        Drive(h.lower, Quaternion.Euler(-punchPullElbowDeg, 0f, 0f), punchStrength * armScale);
-                        return side * punchTwistBackDeg;
-                    case HandPhase.Strike:
-                        // 주먹이 목표점으로 곧게 (가까우면 팔꿈치 굽힌 잽, 멀면 끝까지 뻗음) + 상체를 크게 돌림
-                        if (punchHorizontal) StrikeIKHorizontal(h, side, punchStrength * armScale, strikeDamperScale);
-                        else if (punchArmIK) StrikeIK(h, punchStrength * armScale, strikeDamperScale);
-                        else AimArm(h, punchStrength * armScale, strikeDamperScale);
-                        return -side * punchTwistDeg;
-                    case HandPhase.Reach:
-                        break;   // 잡기는 아래 기존 로직
-                    case HandPhase.Recover:
-                        GuardPose(h, muscle * 2f, side);
-                        return 0f;
-                    default:
-                        GuardPose(h, muscle, side);
-                        return 0f;
-                }
-            }
-            switch (h.phase)
-            {
-                case HandPhase.Windup:
-                    // 위팔을 목표 방향(조금 아래)으로 먼저 세우고 팔꿈치를 접음 → 타격은 팔꿈치 신전 위주로 조준선을 따라감
-                    {
-                        Vector3 wd = ArmTargetDir(h);
-                        DriveUpper(h, wd, windupDropDeg, punchStrength * armScale, 1f);
-                    }
-                    Drive(h.lower, Quaternion.Euler(-windupElbowDeg, 0f, 0f), punchStrength * armScale);
-                    return side * torsoTwistDeg * 0.75f;
-                case HandPhase.Strike:
-                    AimArm(h, punchStrength * armScale, strikeDamperScale);
-                    return -side * torsoTwistDeg;
-                case HandPhase.Reach:
-                    if (h.grip == null && AttractPoint(h, out Vector3 ap)) AimArmAt(h, ap, reachStrength * armScale);
-                    // 잡은 동안: 팔은 지금 손 위치를 유지 (붙잡기만). 조준 방향으로 끌어올리려 하면 무거운 상대를 못 들고
-                    // 반작용으로 내 상체가 눌려 못 일어남. 들어 올리기는 만세(들기 보조) 담당
-                    else if (h.grip != null && enableGripHold) AimArmAt(h, FistTip(h.left), reachStrength * armScale);
-                    else AimArm(h, reachStrength * armScale, 1f);
-                    if (h.grip == null && !Exhausted) TryGrab(h);
-                    return 0f;
-                case HandPhase.Recover:
-                    IdlePose(h, muscle * 3f);
-                    return 0f;
-                default:
-                    IdlePose(h, muscle);
-                    return 0f;
-            }
-        }
+        // ───────────────────────── 손 자세 보조 (가드 · IK · 조준 · 잡기) ─────────────────────────
 
         /// <summary>
         /// 동작 층 평상시 팔: 서 있으면 가드 (팔꿈치 굽혀 주먹을 가슴 앞) + 걸을 때 팔 앞뒤 흔들기,
@@ -1631,7 +1694,7 @@ namespace RagdollFight.Proto
 
         Vector3 InputAimDir()
         {
-            float p = Mathf.Clamp(Input.pitch, -1f, 1f) * aimPitchRangeDeg * Mathf.Deg2Rad;
+            float p = Mathf.Clamp(currentPitch, -1f, 1f) * aimPitchRangeDeg * Mathf.Deg2Rad;
             return facing * Mathf.Cos(p) + Vector3.up * Mathf.Sin(p);
         }
 

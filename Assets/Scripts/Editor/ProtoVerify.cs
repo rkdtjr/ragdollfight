@@ -113,6 +113,7 @@ namespace RagdollFight.EditorTools
                 if (Want("hitreact")) TestHitReact();
                 if (Want("pushreact")) TestPushReact();
                 if (Want("moves")) TestMoves();
+                if (Want("pose")) TestDirectPose();
                 if (Want("drag")) TestDrag();
                 if (Want("bots")) TestBots();
                 if (Want("skill"))
@@ -1465,6 +1466,134 @@ namespace RagdollFight.EditorTools
             string J(List<float> v) => v.Count > 0 ? $"n={v.Count} p50={F(Pct(v, 0.5f))} p90={F(Pct(v, 0.9f))} max={F(v.Max())}" : "n=0";
             string pstats = useProto ? $", KO={kos}, falls={falls}, getUps={getups}, punches={punches} | headStrikeHits(J>0.3)={strikeContacts}, downtime: down={F(100f * tRec / Mathf.Max(tTotal, 1e-3f))}% KO={F(100f * tKO / Mathf.Max(tTotal, 1e-3f))}%, fallCauses[{string.Join(" ", causes.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + "=" + kv.Value))}] (S=피격 C=몸접촉 P=자기펀치) | headJ strike[{J(strikeJ)}] armNonStrike[{J(armJ)}] body[{J(otherJ)}]" : "";
             Log($"duel {name}: ringOut A={ringA} B={ringB} both={ringBoth} none={none} / {trials}{pstats} |{outcomes}");
+        }
+
+        // ───────────────────────── 2계층 직접 목표 자세 제어 (DirectPose) ─────────────────────────
+
+        static void TestDirectPose()
+        {
+            // 1. DirectPose 펀치: ProtoInput 없이 Windup → Strike 목표 자세 전환만으로 타격
+            {
+                var root = NewRoot("posePunch");
+                Floor(root);
+                var a = MakeProto(root, new Vector3(0f, 0.02f, -0.45f), Quaternion.identity);
+                var b = MakeProto(root, new Vector3(0f, 0.02f, 0.45f), Quaternion.Euler(0f, 180f, 0f));
+                a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
+                a.proto.DirectPose = true;
+                a.proto.TargetPose = PoseTarget.Neutral(new Vector2(0f, 1f));
+                b.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
+                Sim(150, a, b);
+                for (int r = 0; r < 5; r++)
+                {
+                    Vector3 d = b.Com() - a.Com(); d.y = 0f;
+                    Vector2 dir = d.sqrMagnitude > 1e-4f ? new Vector2(d.x, d.z).normalized : new Vector2(0f, 1f);
+                    // Windup (0.15s)
+                    for (int i = 0; i < 15; i++)
+                    {
+                        var p = PoseTarget.Neutral(dir);
+                        p.pitch = 0.25f;
+                        p.armR = ArmPose.Windup;
+                        p.chestTwistDeg = 35f;
+                        p.chestPitchDeg = -8f;
+                        a.proto.TargetPose = p;
+                        Sim(1, a, b);
+                    }
+                    // Strike (0.10s)
+                    for (int i = 0; i < 10; i++)
+                    {
+                        var p = PoseTarget.Neutral(dir);
+                        p.pitch = 0.25f;
+                        p.armR = ArmPose.Strike;
+                        p.chestTwistDeg = -58f;
+                        p.chestPitchDeg = 16f;
+                        p.lungeVel = new Vector3(dir.x, 0f, dir.y) * 1.4f;
+                        a.proto.TargetPose = p;
+                        Sim(1, a, b);
+                    }
+                    // Rest (0.25s)
+                    for (int i = 0; i < 25; i++)
+                    {
+                        a.proto.TargetPose = PoseTarget.Neutral(dir);
+                        Sim(1, a, b);
+                    }
+                }
+                int strikeHits = b.proto.HeadHits.Count(h => h.fromFighter && h.byStrike);
+                Log($"pose punch (DirectPose): cleanHits={b.proto.CleanHitsTaken} strikeHits={strikeHits} conc={F(b.proto.Concussion)} bKO={b.proto.KoCount} aFell={a.proto.FallCount}");
+                Destroy(root);
+            }
+
+            // 2. DirectPose 잡기 + 들기: Reach+grip → Raise+lift 전환만으로 KO 상대 들기
+            {
+                var root = NewRoot("poseLift");
+                Floor(root);
+                var a = MakeProto(root, new Vector3(0f, 0.02f, -0.7f), Quaternion.identity);
+                var b = MakeProto(root, new Vector3(0f, 0.02f, 0.2f), Quaternion.Euler(0f, 180f, 0f), NoKO);
+                a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
+                b.proto.koBaseTime = b.proto.koMaxTime = 30f;
+                a.proto.DirectPose = true;
+                a.proto.TargetPose = PoseTarget.Neutral(new Vector2(0f, 1f));
+                Sim(100, a, b);
+                b.proto.ForceKO();
+                Sim(200, a, b);
+                float gripT = -1f;
+                for (int i = 0; i < 300 && a.proto.GripCount == 0; i++)
+                {
+                    Vector3 d = b.Com() - a.Com(); d.y = 0f;
+                    Vector2 dir = new Vector2(d.x, d.z).normalized;
+                    var p = PoseTarget.Neutral(dir);
+                    p.move = d.magnitude > 0.55f ? dir * 0.6f : Vector2.zero;
+                    p.pitch = -0.3f;
+                    p.armL = p.armR = ArmPose.Reach;
+                    p.gripL = p.gripR = true;
+                    a.proto.TargetPose = p;
+                    Sim(1, a, b);
+                    if (a.proto.GripCount > 0) gripT = i * Dt;
+                }
+                float maxY = 0f;
+                for (int i = 0; i < 200; i++)
+                {
+                    Vector3 d = b.Com() - a.Com(); d.y = 0f;
+                    Vector2 dir = new Vector2(d.x, d.z).normalized;
+                    var p = PoseTarget.Neutral(dir);
+                    p.armL = p.armR = ArmPose.Raise;
+                    p.gripL = p.gripR = true;
+                    p.lift = true;
+                    a.proto.TargetPose = p;
+                    Sim(1, a, b);
+                    maxY = Mathf.Max(maxY, b.Com().y);
+                }
+                Log($"pose lift (DirectPose): gripAt={F(gripT)}s endGrips={a.proto.GripCount} lifting={a.proto.IsLifting} maxBComY={F(maxY)}m endBComY={F(b.Com().y)}m aFell={a.proto.FallCount}");
+                Destroy(root);
+            }
+
+            // 3. DirectPose 점프 + 공중 드롭킥
+            {
+                var root = NewRoot("poseJump");
+                Floor(root);
+                var a = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.identity);
+                a.proto.DirectPose = true;
+                a.proto.TargetPose = PoseTarget.Neutral(new Vector2(0f, 1f));
+                Sim(150, a);
+                float apex = 0f, maxTilt = 0f;
+                for (int i = 0; i < 200; i++)
+                {
+                    var p = PoseTarget.Neutral(new Vector2(0f, 1f));
+                    p.move = i < 20 ? new Vector2(0f, 1f) : Vector2.zero;
+                    p.jump = i == 0;
+                    if (i >= 10 && i < 38)
+                    {
+                        p.legs = LegPose.Dropkick;
+                        p.chestPitchDeg = -18f;
+                        if (i == 10) p.diveTorqueDir = -1f;
+                    }
+                    a.proto.TargetPose = p;
+                    Sim(1, a);
+                    apex = Mathf.Max(apex, a.HipY);
+                    maxTilt = Mathf.Max(maxTilt, a.Tilt);
+                }
+                Log($"pose jump+dropkick (DirectPose): jumps={a.proto.JumpCount} apex={F(apex)}m maxTilt={F(maxTilt)}deg endTilt={F(a.Tilt)}deg fell={a.proto.FallCount}");
+                Destroy(root);
+            }
         }
 
         static float Pct(List<float> v, float q)
