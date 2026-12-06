@@ -125,6 +125,8 @@ namespace RagdollFight.Proto
         public float liftStaminaDrain = 0.1f;
         [Tooltip("들기 추가 스태미나 소모 (liftStaminaDrain). 기본 끔: 잡기 손별 소모만 적용, 들기·걷기 자체는 소모 없음")]
         public bool staminaWhileLifting = false;
+        [Tooltip("끌기 중 잡은 쪽을 살짝 들어 바닥 마찰을 줄이는 힘 (손당 내 체중 배수, 반작용은 내 다리가 받침). 0 = 없음")]
+        public float dragUnweightG = 0.35f;
 
 
         [Header("잡기")]
@@ -927,7 +929,7 @@ namespace RagdollFight.Proto
             twist += UpdateHand(hands[0], control && Input.handL, dt, muscle);
             twist += UpdateHand(hands[1], control && Input.handR, dt, muscle);
             capScaleNow = muscle;
-            UpdateLift(dt, control);
+            UpdateLift(dt, control, moveWorld);
             lungeVelPrev = Vector3.ClampMagnitude(lungeVel, lungeSpeed);
             float lean = Mathf.Clamp(punchLeanDeg, 0f, reachLeanDeg);
             float twistCap = torsoTwistDeg;
@@ -964,13 +966,37 @@ namespace RagdollFight.Proto
         /// 상대 위치가 내 몸 뒤쪽(수직면 뒤)으로 넘어가려는 성분은 밀지 않음 (등에 걸쳐 넘어가기 방지).
         /// 손을 놓거나 스태미나가 바닥나면 보조가 끊겨 남은 운동량대로 떨어짐 (던지기 힘 없음).
         /// </summary>
-        void UpdateLift(float dt, bool control)
+        void UpdateLift(float dt, bool control, Vector3 moveWorld)
         {
             liftLoadPrev = 0f;
             IsLifting = false;
-            if (!enableLiftAssist || !control || !raiseNow || Exhausted) return;
+            if (!enableLiftAssist || !control || Exhausted) return;
             float g = -Physics.gravity.y;
             float M = Body.TotalMass;
+            // 만세 없이 잡은 채 이동할 때(끌기): 잡은 상대를 살짝 들어 바닥 마찰을 줄이고, 그 무게(반작용)는 내 발에 실려 견인력 확보
+            if (!raiseNow)
+            {
+                if (dragUnweightG <= 0f || moveWorld.sqrMagnitude < 0.01f || !FeetGrounded) return;
+                Vector3 FmeDrag = Vector3.zero;
+                bool anyDrag = false;
+                foreach (var h in hands)
+                {
+                    if (h.grip == null || h.gripTarget == null) continue;
+                    var other = h.gripTarget.GetComponentInParent<ProtoFighter>();
+                    if (other == null || other == this) continue;
+                    // 이미 높이 들려 있으면 더 들지 않음
+                    if (other.Com().y > Body[Part.Hips].position.y + 0.15f) continue;
+                    Vector3 F = Vector3.up * (dragUnweightG * M * g);
+                    float mO = other.Body.TotalMass;
+                    foreach (var rb in other.Body.bodies) rb.AddForce(F * (rb.mass / mO), ForceMode.Force);
+                    FmeDrag -= F;
+                    anyDrag = true;
+                }
+                if (!anyDrag) return;
+                foreach (var rb in Body.bodies) rb.AddForce(FmeDrag * (rb.mass / M), ForceMode.Force);
+                liftLoadPrev = Mathf.Max(0f, -FmeDrag.y);
+                return;
+            }
             Vector3 feet = FeetCenter();
             Vector3 target = feet + Vector3.up * liftHeight + facing * liftForward;
             Vector3 meVel = ComVelocity();
@@ -1342,9 +1368,17 @@ namespace RagdollFight.Proto
 
         float DriveHand(Hand h, float armScale, float muscle, float side)
         {
-            // 만세: 펀치 중이 아닌 팔은 머리 위로 (잡고 있으면 잡은 채로). 근력·상한은 손 뻗기와 같음
+            // 만세: 펀치 중이 아닌 팔은 머리 위로 (잡고 있으면 잡은 채로).
+            // 단, 한 손이 이미 상대를 잡고 있고 다른 손은 잡기 버튼을 누른 채 아직 못 잡았으면 허공에 올리지 않고 상대를 향해 뻗어 두 손 잡기
             if (raiseNow && h.phase != HandPhase.Windup && h.phase != HandPhase.Strike)
             {
+                if (h.phase == HandPhase.Reach && h.grip == null && !Exhausted && GripCount > 0 && Opponent != null)
+                {
+                    Vector3 pt = AttractPoint(h, out Vector3 ap) ? ap : Opponent.Body[Part.Chest].position;
+                    AimArmAt(h, pt, reachStrength * armScale);
+                    TryGrab(h);
+                    return 0f;
+                }
                 // 가슴 기준 앞으로 (180 − raiseForwardDeg)도 휘둘러 올림. 월드 방향 기준이면 180° 근처에서 회전 경로가 뒤로 뒤집힘
                 Drive(h.upper, Quaternion.Euler(-(180f - raiseForwardDeg), 0f, 0f), reachStrength * armScale, 1f);
                 Drive(h.lower, Quaternion.identity, reachStrength * armScale, 1f);

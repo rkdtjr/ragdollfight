@@ -24,14 +24,14 @@ namespace RagdollFight.Proto
         public float pressMove = 0f;
         [Tooltip("싸우는 중 옆걸음 크기 (방향은 0.5~1.5초마다 무작위로 바뀜)")]
         public float strafeMove = 0f;
-        [Tooltip("끌기 이동 크기 (전속력 끌기는 넘어지기 쉬움, drag 테스트 참고)")]
-        public float dragMove = 0.5f;
+        [Tooltip("끌기 이동 크기")]
+        public float dragMove = 1.0f;
         [Tooltip("내가 가장자리에서 이 거리 안이면 끌기 종료 / 들고 걷다 놓기. 끌기·두 번째 손 잡기 중 상대가 깨면 놓음, 이미 들었으면 계속")]
-        public float dragStopEdge = 2.0f, releaseEdge = 1.2f, safeEdge = 0.7f;
+        public float dragStopEdge = 2.0f, releaseEdge = 0.65f, safeEdge = 0.45f;
 
-        [Tooltip("상대 KO 후 잡기 시작 전 이만큼 스태미나가 찰 때까지 옆에서 대기 (잡기 손별 소모만, 두 손 약 4초)")]
-        public float grabMinStamina = 0.8f;
-        public float dragMaxTime = 1.0f, releaseStamina = 0.12f;
+        [Tooltip("상대 KO 후 잡기 시작 전 이만큼 스태미나가 찰 때까지 옆에서 대기")]
+        public float grabMinStamina = 0.6f;
+        public float dragMaxTime = 1.5f, releaseStamina = 0.12f;
 
         public Mode mode = Mode.Approach;
         public float modeTime;
@@ -112,28 +112,30 @@ namespace RagdollFight.Proto
                     break;
 
                 case Mode.Grab:
-                    // 누운 상대: 스태미나가 찰 때까지 옆에서 대기 → 다가가며 아래로 손 뻗기 (오른손 유지)
+                    // 누운 상대: 최소 스태미나 확보 후 빠르게 다가가 양손으로 잡기
                     if (!oppKO) { Go(Mode.Fight); break; }
-                    // 한 번 손을 뻗기 시작하면 다시 대기하지 않음 (손 누름 = 펀치 소모로 기준 아래로 내려가 반복되는 것 방지)
                     if (!grabCommitted && me.Stamina >= grabMinStamina) grabCommitted = true;
                     if (!grabCommitted && !gripping)
                     {
-                        input.move = dist > 0.8f ? toOpp * 0.6f : Vector2.zero;
+                        input.move = dist > 0.7f ? toOpp * 0.8f : Vector2.zero;
                         modeTime = 0f;
                         break;
                     }
-                    input.move = dist > 0.55f ? toOpp * 0.6f : Vector2.zero;
-                    input.pitch = -0.3f;
+                    input.move = dist > 0.42f ? toOpp * 0.9f : Vector2.zero;
+                    input.pitch = -0.6f;
                     input.handR = true;
+                    input.handL = true;
                     if (gripping) { Drags++; Go(Mode.Drag); }
                     else if (modeTime > 2f) Go(Mode.Fight);
                     break;
 
                 case Mode.Drag:
                 {
-                    // 한 손으로 끌기: 상대를 보면서 가장 가까운 가장자리 쪽으로 (뒷걸음·옆걸음)
+                    // 잡은 채로 가장 가까운 가장자리 쪽으로 전속력 끌기 (한 손만 잡았으면 아래로 뻗어 두 번째 손도 잡음)
                     if (!oppKO) { Go(Mode.Fight); break; }   // 상대가 깨면 놓고 다시 싸움
                     input.handR = true;
+                    input.handL = true;
+                    input.pitch = -0.5f;
                     if (!gripping) { Go(Mode.Grab); break; }
                     Vector2 outv = Outward(my);
                     input.move = outv * dragMove;
@@ -142,29 +144,28 @@ namespace RagdollFight.Proto
                 }
 
                 case Mode.Lift:
-                    // 선 채로 두 손 + 만세. 잡은 손이 상대를 끌어올리고, 올라온 상대에 다른 손이 닿으면 잡힘
+                    // 선 채로 두 손 + 만세. 한 손만 잡혔으면 바로 가까이 붙어 두 번째 손 잡고 들기
                     input.handR = input.handL = true;
                     if (!gripping) { Go(oppKO ? Mode.Grab : Mode.Fight); break; }
-                    // 발이 바닥을 딛고 있으면 숙인 채로도 만세 (누운 상대를 잡으면 숙일 수밖에 없음. 올라오는 동안 같이 일어섬)
                     if (!me.FeetGrounded || me.HipTilt > 60f) { modeTime = 0f; break; }
-                    // 다른 손을 아래로 뻗어 먼저 잡기 (최대 1.5초). 한 손으로는 같은 체중 상대를 못 듦
-                    if (me.GripCount < 2 && modeTime < 1.5f) { input.pitch = -0.3f; input.move = dist > 0.6f ? toOpp * 0.4f : Vector2.zero; break; }
+                    if (me.GripCount < 2 && modeTime < 0.8f) { input.pitch = -0.65f; input.move = dist > 0.42f ? toOpp * 0.7f : Vector2.zero; break; }
                     input.raise = true;
-                    if (me.GripCount == 2 && op.y > my.y + 0.4f) Go(Mode.Carry);   // 올라오는 중에 걷기 시작
-                    else if (modeTime > 4f) Go(oppKO ? Mode.Drag : Mode.Fight);
+                    if (me.GripCount == 2 && op.y > my.y + 0.35f) Go(Mode.Carry);   // 올라오는 중에 걷기 시작
+                    else if (modeTime > 3f) Go(oppKO ? Mode.Drag : Mode.Fight);
                     break;
 
                 case Mode.Carry:
                 {
-                    // 들고 바깥을 보며 가장자리까지
+                    // 들고 바깥을 보며 가장자리까지 달려가 던지기
                     input.handR = input.handL = true;
                     input.raise = true;
                     if (!gripping) { Go(Mode.Retreat); break; }
                     Vector2 outv = Outward(my);
                     input.aim = outv;
-                    input.move = outv * 0.6f;
-                    // 가장자리 도착, 또는 스태미나가 바닥나기 직전 (강제로 풀리기 전에 걷는 중에 놓아야 앞으로 날아감)
-                    if (EdgeDist(my) < releaseEdge || me.Stamina < releaseStamina || modeTime > 3f) { Releases++; Go(Mode.Release); }
+                    input.move = outv * 1.0f;
+                    // 최소 0.3초 가속 후 가장자리 도착 시 놓아 앞으로 날림 (스태미나 소진 직전·가장자리 바로 앞은 즉시 놓기)
+                    bool readyThrow = (modeTime > 0.3f && EdgeDist(my) < releaseEdge) || EdgeDist(my) < safeEdge + 0.1f;
+                    if (readyThrow || me.Stamina < releaseStamina || modeTime > 2.5f) { Releases++; Go(Mode.Release); }
                     break;
                 }
 
