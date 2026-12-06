@@ -973,38 +973,41 @@ namespace RagdollFight.EditorTools
         {
             var root = NewRoot("hitreact");
             Floor(root);
-            var atk = MakeProto(root, new Vector3(0f, 0.02f, -0.6f), Quaternion.identity);
+            var atk = MakeProto(root, new Vector3(0f, 0.02f, -0.7f), Quaternion.identity);
             var tgt = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f));
             atk.proto.Opponent = tgt.proto; tgt.proto.Opponent = atk.proto;
-            atk.SetInput(Vector2.zero, new Vector2(0f, 1f), 0.35f, false, false);
+            atk.SetInput(Vector2.zero, new Vector2(0f, 1f), 0.2f, false, false);
             tgt.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
             Sim(200, atk, tgt);
             float Yaw(Fighter p) { var f = p.body[Part.Chest].transform.forward; return Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg; }
             var rows = new List<string>();
-            float sumT = 0f, sumA = 0f, sumYT = 0f, sumYA = 0f; int n = 0;
+            float sumT = 0f, sumA = 0f, sumYT = 0f, sumYA = 0f, sumW = 0f; int n = 0;
             for (int k = 0; k < 8; k++)
             {
                 bool right = k % 2 == 0;
                 float t0 = tgt.Tilt, a0 = atk.Tilt, yt0 = Yaw(tgt), ya0 = Yaw(atk);
-                float mt = 0f, ma = 0f, myt = 0f, mya = 0f, back = -1f; int clean0 = tgt.proto.CleanHitsTaken;
+                float mt = 0f, ma = 0f, myt = 0f, mya = 0f, mw = 0f, back = -1f; int clean0 = tgt.proto.CleanHitsTaken;
                 bool striking = false; int strikeAt = -1;
                 for (int i = 0; i < 60; i++)
                 {
                     Vector3 dd = tgt.body[Part.Hips].position - atk.body[Part.Hips].position; dd.y = 0f;
+                    Vector2 dir = new Vector2(dd.x, dd.z).normalized;
                     bool tap = i < 5;
-                    atk.SetInput(Vector2.zero, new Vector2(dd.x, dd.z).normalized, 0.35f, tap && !right, tap && right);
-                    tgt.SetInput(Vector2.zero, new Vector2(-dd.x, -dd.z).normalized, 0f, false, false);
+                    Vector2 mv = dd.magnitude > 0.72f ? dir * 0.6f : Vector2.zero;
+                    atk.SetInput(mv, dir, 0.2f, tap && !right, tap && right);
+                    tgt.SetInput(Vector2.zero, -dir, 0f, false, false);
                     Sim(1, atk, tgt);
                     if (!striking && atk.proto.PunchCount > k) { striking = true; strikeAt = i; }
                     mt = Mathf.Max(mt, tgt.Tilt - t0); ma = Mathf.Max(ma, atk.Tilt - a0);
+                    mw = Mathf.Max(mw, Vector3.Angle(tgt.body[Part.Chest].transform.up, tgt.body[Part.Hips].transform.up));
                     myt = Mathf.Max(myt, Mathf.Abs(Mathf.DeltaAngle(yt0, Yaw(tgt)))); mya = Mathf.Max(mya, Mathf.Abs(Mathf.DeltaAngle(ya0, Yaw(atk))));
                     if (mt > 5f && back < 0f && tgt.Tilt - t0 < 5f) back = (i - strikeAt) * Dt;
                 }
                 bool hit = tgt.proto.CleanHitsTaken > clean0;
-                rows.Add($"{(hit ? "hit" : "miss")} tgtTilt+{F(mt)} atkTilt+{F(ma)} tgtYaw{F(myt)} atkYaw{F(mya)} back{(back < 0 ? "-" : F(back))}");
-                if (hit) { sumT += mt; sumA += ma; sumYT += myt; sumYA += mya; n++; }
+                rows.Add($"{(hit ? "hit" : "miss")} tgtTilt+{F(mt)} waist{F(mw)} atkTilt+{F(ma)} tgtYaw{F(myt)} atkYaw{F(mya)} back{(back < 0 ? "-" : F(back))}");
+                if (hit) { sumT += mt; sumA += ma; sumYT += myt; sumYA += mya; sumW += mw; n++; }
             }
-            Log($"hitreact: hits={n}/8 mean tgtTilt+{F(sumT / Mathf.Max(1, n))} atkTilt+{F(sumA / Mathf.Max(1, n))} tgtYaw{F(sumYT / Mathf.Max(1, n))} atkYaw{F(sumYA / Mathf.Max(1, n))} | " + string.Join(" | ", rows));
+            Log($"hitreact: hits={n}/8 tgtFalls={tgt.proto.FallCount} tgtKO={tgt.proto.KoCount} mean tgtTilt+{F(sumT / Mathf.Max(1, n))} waist{F(sumW / Mathf.Max(1, n))} atkTilt+{F(sumA / Mathf.Max(1, n))} tgtYaw{F(sumYT / Mathf.Max(1, n))} atkYaw{F(sumYA / Mathf.Max(1, n))} | " + string.Join(" | ", rows));
             Destroy(root);
         }
 
