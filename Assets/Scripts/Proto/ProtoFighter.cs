@@ -340,7 +340,27 @@ namespace RagdollFight.Proto
             return $"{h.phase} tgt={tn} far={h.far:F2} grip={gn}";
         }
         public HandPhase PhaseR => hands[1].phase;
+        public Vector3 Facing => facing;
+        public bool IsHandGripping(bool left) => hands[left ? 0 : 1]?.grip != null;
         public int GripCount => (hands[0].grip != null ? 1 : 0) + (hands[1].grip != null ? 1 : 0);
+
+        /// <summary>현재 기준 설정(BASE: FIRM_snappy + drag_v2) 적용. Init() 전에 호출</summary>
+        public void ApplyBasePreset()
+        {
+            windupTime = 0.15f; strikeTime = 0.10f; recoverTime = 0.14f;
+            punchCapScale = 2.8f; punchStrength = 11f; strikeDamperScale = 0.15f;
+            animLayer = true; gaitMode = true; punchHorizontal = true;
+            hookUpDeg = 18f; punchTwistDeg = 58f; punchTwistBackDeg = 35f;
+            punchWindupLeanDeg = 8f; punchCommitLeanDeg = 16f; punchRollDeg = 14f;
+            breatheDeg = 0f; leanGain = 0f; enableGripLean = false;
+            uprightCapScale = 4f; uprightKp = 2800f; uprightKd = 180f;
+            spineStrength = 2.8f; spineDamperScale = 0.8f;
+            headStrength = 1.0f; headDamperScale = 0.7f;
+            hitFlinchTime = 0.09f; hitFlinchSpineScale = 0.6f; hitFlinchKdScale = 0.5f;
+            hitPopImpulse = 18f; hitPopTorque = 14f;
+            koImpulseScale = 26f;
+            staminaDrainPerHand = 0.07f; koBaseTime = 5.0f; koMaxTime = 9.0f;
+        }
         public bool IsGripping(ProtoFighter f)
         {
             foreach (var h in hands)

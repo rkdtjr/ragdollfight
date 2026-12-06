@@ -5,3 +5,4 @@ HOST=${1:-home-ts}
 rsync -a --delete -e "ssh -o BatchMode=yes" Assets/Scripts/ "$HOST:remote/rf-proto/Assets/Scripts/"
 ssh -o BatchMode=yes "$HOST" "mkdir -p remote/rf-proto/tools/proto"
 rsync -a -e "ssh -o BatchMode=yes" tools/proto/ "$HOST:remote/rf-proto/tools/proto/"
+rsync -a -e "ssh -o BatchMode=yes" ml/config/proto_*.yaml "$HOST:remote/rf-proto/tools/proto/"
