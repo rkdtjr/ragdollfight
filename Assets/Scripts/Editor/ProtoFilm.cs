@@ -1001,6 +1001,143 @@ namespace RagdollFight.EditorTools
             finally { Physics.simulationMode = prevMode; }
         }
 
+        /// <summary>점프 · 발차기 · 점프 드롭킥 · 박치기 시연 8초 영상</summary>
+        public static void RunMoves()
+        {
+            string outDir = "moves_film";
+            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == "-filmOut") outDir = args[i + 1];
+                if (args[i] == "-protoSet")
+                    foreach (var kv in args[i + 1].Split(';'))
+                    {
+                        var parts = kv.Split('='); if (parts.Length != 2) continue;
+                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim()); if (fi == null) continue;
+                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                    }
+            }
+            Directory.CreateDirectory(outDir);
+            var prevMode = Physics.simulationMode;
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Physics.simulationMode = SimulationMode.Script;
+            Physics.defaultSolverIterations = 12;
+            Physics.defaultSolverVelocityIterations = 4;
+            try
+            {
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                floor.transform.localScale = new Vector3(20f, 1f, 20f);
+                floor.transform.position = new Vector3(0f, -0.5f, 0f);
+                floor.GetComponent<Renderer>().sharedMaterial = new Material(Shader.Find("Standard")) { color = new Color(0.68f, 0.65f, 0.63f) };
+                var light = new GameObject("Sun").AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.transform.rotation = Quaternion.Euler(50f, -35f, 0f);
+                light.shadows = LightShadows.Soft;
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(0.55f, 0.55f, 0.58f);
+
+                ProtoFighter Make(string n, Vector3 pos, float yaw, Color c)
+                {
+                    var rd = Ragdoll.Create(n, pos, Quaternion.Euler(0f, yaw, 0f), c, null, BodyShape.Chunky);
+                    var pf = rd.gameObject.AddComponent<ProtoFighter>();
+                    pf.ApplyBasePreset();
+                    foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                    pf.Init(rd);
+                    return pf;
+                }
+                var A = Make("A", new Vector3(-0.75f, 0.02f, 0f), 90f, new Color(0.35f, 0.85f, 0.8f));
+                var B = Make("B", new Vector3(0.75f, 0.02f, 0f), -90f, new Color(0.98f, 0.6f, 0.25f));
+                A.Opponent = B; B.Opponent = A;
+                B.koImpulseScale = 9999f; // 시연 중 B가 KO로 쓰러지지 않게
+
+                var cam = new GameObject("Cam").AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.15f, 0.17f, 0.21f);
+                cam.fieldOfView = 38f;
+                const int W = 960, H = 540;
+                var rt = new RenderTexture(W, H, 24) { antiAliasing = 4 };
+                cam.targetTexture = rt;
+                var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
+                var lab = new GameObject("Label").AddComponent<TextMesh>();
+                lab.characterSize = 0.015f; lab.fontSize = 64; lab.color = Color.white; lab.anchor = TextAnchor.UpperLeft;
+
+                Vector3 look = new Vector3(0f, 0.8f, 0f);
+                int frame = 0;
+                for (int s = 0; s < 980; s++)
+                {
+                    float t = s * Dt;
+                    Vector3 dd = B.Com() - A.Com(); dd.y = 0f;
+                    float dist = dd.magnitude;
+                    Vector2 dir = dist > 1e-4f ? new Vector2(dd.x / dist, dd.z / dist) : Vector2.right;
+                    var piA = new ProtoInput { aim = dir };
+                    var piB = new ProtoInput { aim = -dir };
+                    string label = "READY";
+
+                    if (t >= 0.5f && t < 1.8f)
+                    {
+                        label = "1. JUMP";
+                        piA.jump = t >= 0.6f && t < 0.65f;
+                    }
+                    else if (t >= 1.8f && t < 4.0f)
+                    {
+                        label = "2. KICK";
+                        piA.move = dist > 0.72f ? dir * 0.8f : Vector2.zero;
+                        piA.kick = (t >= 2.1f && t < 2.15f) || (t >= 3.0f && t < 3.05f);
+                    }
+                    else if (t >= 4.0f && t < 6.8f)
+                    {
+                        label = "3. RUN + JUMP + KICK (DROPKICK)";
+                        piA.move = t < 4.35f ? -dir * 0.8f : (t < 5.0f ? dir * 1.0f : Vector2.zero);
+                        piA.jump = t >= 4.75f && t < 4.80f;
+                        piA.kick = t >= 4.88f && t < 4.94f;
+                    }
+                    else if (t >= 6.8f)
+                    {
+                        label = "4. STANDING & RUN+JUMP HEADBUTT";
+                        if (t < 8.0f)
+                        {
+                            piA.move = dist > 0.65f ? dir * 0.9f : Vector2.zero;
+                            piA.headbutt = t >= 7.2f && t < 7.25f;
+                        }
+                        else
+                        {
+                            piA.move = t < 8.4f ? -dir * 0.8f : (t < 9.1f ? dir * 1.0f : Vector2.zero);
+                            piA.jump = t >= 8.85f && t < 8.90f;
+                            piA.headbutt = t >= 8.98f && t < 9.04f;
+                        }
+                    }
+
+                    A.Input = piA; B.Input = piB;
+                    A.Step(Dt); B.Step(Dt);
+                    Physics.Simulate(Dt);
+
+                    Vector3 mid = (A.Com() + B.Com()) * 0.5f; mid.y = 0.8f;
+                    look = s == 0 ? mid : Vector3.Lerp(look, mid, 0.06f);
+                    cam.transform.position = look + new Vector3(0.4f, 0.7f, -4.2f);
+                    cam.transform.LookAt(look);
+
+                    if (s % 4 == 0)
+                    {
+                        lab.text = $"{t:F1}s  {label}";
+                        lab.transform.position = cam.transform.position + cam.transform.forward * 1.5f + cam.transform.up * 0.46f - cam.transform.right * 0.82f;
+                        lab.transform.rotation = cam.transform.rotation;
+                        RagdollSkin.UpdateAll();
+                        cam.Render();
+                        RenderTexture.active = rt;
+                        tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+                        tex.Apply();
+                        File.WriteAllBytes(Path.Combine(outDir, $"f{frame:D4}.png"), tex.EncodeToPNG());
+                        frame++;
+                    }
+                }
+                RenderTexture.active = null;
+                Debug.Log($"[Film] moves frames={frame} A: jumps={A.JumpCount} kicks={A.KickCount} hb={A.HeadbuttCount} | B: hits={B.CleanHitsTaken}");
+            }
+            catch (Exception e) { Debug.LogError("[Film] EXCEPTION " + e); }
+            finally { Physics.simulationMode = prevMode; }
+        }
+
         public static void Run()
         {
             string outDir = "film";

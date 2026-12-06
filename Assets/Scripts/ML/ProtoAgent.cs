@@ -22,6 +22,10 @@ namespace RagdollFight
     {
         public const int ObservationSize = 44;
         public static readonly int[] ActionBranches = { 9, 2, 3, 3, 3, 2 };
+        public static readonly int[] ActionBranchesWithMoves = { 9, 2, 3, 3, 3, 2, 2, 2, 2 }; // + jump, kick, headbutt
+        public static bool TrainWithMoves;
+        public static bool ModelUsesMoves(Unity.InferenceEngine.ModelAsset m) => m != null && m.name.Contains("Moves");
+        public bool UsesMoves { get; private set; }
 
         [Header("Shaping rewards")]
         public bool shaping = true;
@@ -55,8 +59,9 @@ namespace RagdollFight
             go.transform.SetParent(parent, false);
             var bp = go.AddComponent<BehaviorParameters>();
             bp.BehaviorName = "ProtoFighter";
+            bool usesMoves = model != null ? ModelUsesMoves(model) : TrainWithMoves;
             bp.BrainParameters.VectorObservationSize = ObservationSize;
-            bp.BrainParameters.ActionSpec = ActionSpec.MakeDiscrete(ActionBranches);
+            bp.BrainParameters.ActionSpec = ActionSpec.MakeDiscrete(usesMoves ? ActionBranchesWithMoves : ActionBranches);
             bp.TeamId = teamId;
             if (model != null)
             {
@@ -65,6 +70,7 @@ namespace RagdollFight
             }
             var agent = go.AddComponent<ProtoAgent>();
             agent.Env = env;
+            agent.UsesMoves = usesMoves;
             var dr = go.AddComponent<DecisionRequester>();
             dr.DecisionPeriod = DecisionPeriodSteps; // 0.05s = 20Hz
             dr.TakeActionsBetweenDecisions = true;
@@ -124,16 +130,13 @@ namespace RagdollFight
         float EdgeDist(ProtoFighter f)
         {
             if (f == null || f.Body == null || Env == null) return 0f;
-            Vector3 p = f.Body[Part.Hips].position - Env.Center;
-            p.y = 0f;
-            return Env.CurrentRadius - p.magnitude;
+            return Env.EdgeDistance(f.Body[Part.Hips].position);
         }
 
         Vector3 OutwardDir(ProtoFighter f)
         {
-            Vector3 p = f.Body[Part.Hips].position - Env.Center;
-            p.y = 0f;
-            return p.sqrMagnitude > 1e-4f ? p.normalized : Vector3.forward;
+            if (f == null || f.Body == null || Env == null) return Vector3.forward;
+            return Env.OutwardDirection(f.Body[Part.Hips].position);
         }
 
         public override void CollectObservations(VectorSensor sensor)
@@ -239,6 +242,9 @@ namespace RagdollFight
             int actL = d[3];
             int actR = d[4];
             bool raise = d[5] == 1;
+            bool jump = UsesMoves && d.Length > 6 && d[6] == 1;
+            bool kick = UsesMoves && d.Length > 7 && d[7] == 1;
+            bool headbutt = UsesMoves && d.Length > 8 && d[8] == 1;
 
             int subStep = decisionStep % DecisionPeriodSteps;
             decisionStep++;
@@ -267,6 +273,9 @@ namespace RagdollFight
                 handL = handL,
                 handR = handR,
                 raise = raise,
+                jump = jump,
+                kick = kick,
+                headbutt = headbutt,
             };
 
             // ── 스텝 보상 ──

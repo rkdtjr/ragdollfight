@@ -13,6 +13,8 @@ namespace RagdollFight
     public class ProtoTrainingArena : MonoBehaviour
     {
         public float arenaRadius = 3.5f;
+        public bool rooftop;
+        public const float RoofHX = 3f, RoofHZ = 2.5f;
         public float roundTime = 30f;
         public float suddenDeathTime = 12f;
         public float suddenDeathMinRadius = 1.2f;
@@ -35,8 +37,29 @@ namespace RagdollFight
         public ProtoAgent Agent { get; private set; }
         public ProtoFighter[] Fighters { get; } = new ProtoFighter[2];
         public Vector3 Center => transform.position;
-        public float BaseRadius => arenaRadius;
-        public float CurrentRadius => Arena != null ? Arena.CurrentRadius : arenaRadius;
+        public float BaseRadius => rooftop ? RoofHX : arenaRadius;
+        public float CurrentRadius => rooftop ? RoofHX : (Arena != null ? Arena.CurrentRadius : arenaRadius);
+
+        public float EdgeDistance(Vector3 worldPos)
+        {
+            Vector3 p = worldPos - Center;
+            if (rooftop) return Mathf.Min(RoofHX - Mathf.Abs(p.x), RoofHZ - Mathf.Abs(p.z));
+            p.y = 0f;
+            return CurrentRadius - p.magnitude;
+        }
+
+        public Vector3 OutwardDirection(Vector3 worldPos)
+        {
+            Vector3 p = worldPos - Center;
+            if (rooftop)
+            {
+                if (RoofHX - Mathf.Abs(p.x) < RoofHZ - Mathf.Abs(p.z))
+                    return new Vector3(p.x >= 0f ? 1f : -1f, 0f, 0f);
+                return new Vector3(0f, 0f, p.z >= 0f ? 1f : -1f);
+            }
+            p.y = 0f;
+            return p.sqrMagnitude > 1e-4f ? p.normalized : Vector3.forward;
+        }
         public float RoundTime => roundTime;
         public float TimeLeft { get; private set; }
 
@@ -50,10 +73,40 @@ namespace RagdollFight
         int episodes;
         float epGripTime, epLiftTime;
 
+        void BuildRooftop()
+        {
+            const float HX = RoofHX, HZ = RoofHZ, wallH = 0.35f, wallT = 0.25f, railH = 1.0f;
+            var physMat = new PhysicsMaterial("Roof") { dynamicFriction = 0.6f, staticFriction = 0.6f };
+            var sh = Shader.Find("Standard");
+            Material Mat(Color c) { var m = sh != null ? new Material(sh) : null; if (m != null) m.color = c; return m; }
+            var roofM = Mat(new Color(0.42f, 0.38f, 0.40f));
+            var brickM = Mat(new Color(0.85f, 0.68f, 0.52f));
+            var railM = Mat(new Color(0.6f, 0.62f, 0.65f));
+            var root = new GameObject("Rooftop").transform;
+            root.SetParent(transform, false);
+            void Box(string n, Vector3 c, Vector3 size, Material m)
+            {
+                var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                g.name = n; g.transform.SetParent(root, false);
+                g.transform.localPosition = c; g.transform.localScale = size;
+                if (m != null) g.GetComponent<Renderer>().sharedMaterial = m;
+                g.GetComponent<Collider>().sharedMaterial = physMat;
+            }
+            Box("Roof", new Vector3(0f, -1.6f, 0f), new Vector3(2f * HX, 3f, 2f * HZ), brickM);
+            Box("RoofTop", new Vector3(0f, -0.05f, 0f), new Vector3(2f * HX - 0.02f, 0.1f, 2f * HZ - 0.02f), roofM);
+            Box("WallS", new Vector3(0f, wallH / 2f, -HZ + wallT / 2f), new Vector3(2f * HX, wallH, wallT), brickM);
+            Box("WallE", new Vector3(HX - wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM);
+            Box("WallW", new Vector3(-HX + wallT / 2f, wallH / 2f, 0f), new Vector3(wallT, wallH, 2f * HZ), brickM);
+            for (float x = -HX + 0.1f; x <= HX; x += 1f) Box("Post", new Vector3(x, railH / 2f, HZ - 0.08f), new Vector3(0.08f, railH, 0.08f), railM);
+            Box("RailTop", new Vector3(0f, railH, HZ - 0.08f), new Vector3(2f * HX, 0.07f, 0.07f), railM);
+            Box("RailMid", new Vector3(0f, 0.55f, HZ - 0.08f), new Vector3(2f * HX, 0.06f, 0.06f), railM);
+        }
+
         public void Build(Unity.InferenceEngine.ModelAsset model = null, int seed = 0)
         {
             botSeed = seed * 997 + 17;
-            Arena = Arena.Create(transform, arenaRadius);
+            if (rooftop) BuildRooftop();
+            else Arena = Arena.Create(transform, arenaRadius);
             Agent = ProtoAgent.Create(transform, this, model, teamId: 0);
             Agent.shaping = ProtoTrainingManager.Shaping;
 
@@ -100,7 +153,7 @@ namespace RagdollFight
             Fighters[0].Opponent = Fighters[1];
             Fighters[1].Opponent = Fighters[0];
 
-            Arena.SetRadius(arenaRadius);
+            if (Arena != null) Arena.SetRadius(arenaRadius);
             TimeLeft = roundTime;
             judge.Reset();
             botStep = 0;
@@ -112,7 +165,16 @@ namespace RagdollFight
             else
             {
                 currentOpp = ForcedBot ?? PickOpp();
-                fsmBot = currentOpp == OppType.Fsm ? new ProtoBot(Fighters[1], Fighters[0], Center, arenaRadius, ++botSeed) : null;
+                if (currentOpp == OppType.Fsm)
+                {
+                    fsmBot = new ProtoBot(Fighters[1], Fighters[0], Center, BaseRadius, ++botSeed);
+                    if (rooftop)
+                    {
+                        fsmBot.edgeDistFn = p => EdgeDistance(p);
+                        fsmBot.outwardFn = p => { var o = OutwardDirection(p); return new Vector2(o.x, o.z); };
+                    }
+                }
+                else fsmBot = null;
             }
         }
 
@@ -159,9 +221,9 @@ namespace RagdollFight
             if (currentOpp == OppType.Grab)
             {
                 bool grip = me.IsGripping(opp);
-                Vector3 outv = me.Com() - Center; outv.y = 0f;
-                Vector2 outDir = outv.sqrMagnitude > 1e-4f ? new Vector2(outv.x, outv.z).normalized : toOpp;
-                float edgeDist = CurrentRadius - outv.magnitude;
+                Vector3 outv = OutwardDirection(me.Com());
+                Vector2 outDir = new Vector2(outv.x, outv.z);
+                float edgeDist = EdgeDistance(me.Com());
                 bool lift = grip && me.GripCount == 2 && me.FeetGrounded && me.HipTilt < 55f;
                 bool release = lift && (edgeDist < 0.65f || me.Stamina < 0.12f);
                 return new ProtoInput
@@ -210,7 +272,7 @@ namespace RagdollFight
             if (Fighters[0].IsLifting) epLiftTime += dt;
 
             TimeLeft -= dt;
-            Arena.UpdateSuddenDeath(TimeLeft, suddenDeathTime, suddenDeathMinRadius);
+            if (Arena != null) Arena.UpdateSuddenDeath(TimeLeft, suddenDeathTime, suddenDeathMinRadius);
 
             var outcome = judge.Update(IsOut(Fighters[0]), IsOut(Fighters[1]), dt);
             if (outcome == RingOutJudge.Outcome.None && (judge.Pending || TimeLeft > 0f)) return;

@@ -112,6 +112,7 @@ namespace RagdollFight.EditorTools
                 if (Want("heldhit")) TestHeldHit();
                 if (Want("hitreact")) TestHitReact();
                 if (Want("pushreact")) TestPushReact();
+                if (Want("moves")) TestMoves();
                 if (Want("drag")) TestDrag();
                 if (Want("bots")) TestBots();
                 if (Want("skill"))
@@ -969,6 +970,77 @@ namespace RagdollFight.EditorTools
         /// 맞고 칠 때 몸 각 반응: 거리 0.6 m 서로 마주 봄, 공격자가 0.6 s마다 펀치 (좌우 교대) 8회.
         /// 펀치마다 (타격 시작부터 0.6 s) 맞은 쪽·친 쪽 가슴 기울기 최대 변화, 가슴 yaw 변화, 맞은 쪽 기울기가 5° 안으로 돌아오는 시간
         /// </summary>
+        static void TestMoves()
+        {
+            // 1. 점프: 최고 높이·착지 후 넘어짐 여부
+            {
+                var root = NewRoot("jump");
+                Floor(root);
+                var f = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.identity);
+                f.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, false, false);
+                Sim(150, f);
+                float baseY = f.HipY, maxY = baseY;
+                for (int i = 0; i < 150; i++)
+                {
+                    f.proto.Input = new ProtoInput { aim = new Vector2(0f, 1f), jump = i < 4 };
+                    Sim(1, f);
+                    maxY = Mathf.Max(maxY, f.HipY);
+                }
+                Log($"moves jump: baseHipY={F(baseY)} maxHipY={F(maxY)} apex=+{F(maxY - baseY)}m fell={f.proto.FallCount} jumps={f.proto.JumpCount} finalTilt={F(f.Tilt)}");
+                Destroy(root);
+            }
+            // 2. 발차기: 거리 0.72m에서 3회 발차기 → 적중·밀림·기울기
+            {
+                var root = NewRoot("kick");
+                Floor(root);
+                var a = MakeProto(root, new Vector3(0f, 0.02f, -0.72f), Quaternion.identity);
+                var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f));
+                a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
+                Sim(150, a, b);
+                Vector3 b0 = b.Com(); float maxT = 0f;
+                for (int k = 0; k < 3; k++)
+                    for (int i = 0; i < 80; i++)
+                    {
+                        Vector3 dd = b.Com() - a.Com(); dd.y = 0f;
+                        Vector2 dir = new Vector2(dd.x, dd.z).normalized;
+                        a.proto.Input = new ProtoInput { move = dd.magnitude > 0.72f ? dir * 0.7f : Vector2.zero, aim = dir, kick = i < 4 };
+                        b.proto.Input = new ProtoInput { aim = -dir };
+                        Sim(1, a, b);
+                        maxT = Mathf.Max(maxT, b.Tilt);
+                    }
+                Log($"moves kick: kicks={a.proto.KickCount} hits={b.proto.CleanHitsTaken} bMoved={F((b.Com() - b0).magnitude)}m bMaxTilt={F(maxT)} aFell={a.proto.FallCount} bFell={b.proto.FallCount}");
+                Destroy(root);
+            }
+            // 3. 박치기: 상대가 잡고 있는 상태에서 박치기 → 잡기 해제·뇌진탕
+            {
+                var root = NewRoot("headbutt");
+                Floor(root);
+                var a = MakeProto(root, new Vector3(0f, 0.02f, -0.60f), Quaternion.identity);
+                var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f));
+                a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
+                Sim(150, a, b);
+                // b가 a를 잡게 함
+                for (int i = 0; i < 120 && b.proto.GripCount == 0; i++)
+                {
+                    b.proto.Input = new ProtoInput { aim = new Vector2(0f, -1f), handL = true, handR = true };
+                    a.proto.Input = new ProtoInput { aim = new Vector2(0f, 1f) };
+                    Sim(1, a, b);
+                }
+                int gripBefore = b.proto.GripCount;
+                float cBefore = b.proto.Concussion;
+                for (int i = 0; i < 80; i++)
+                {
+                    Vector3 dd = b.Com() - a.Com(); dd.y = 0f;
+                    Vector2 dir = new Vector2(dd.x, dd.z).normalized;
+                    a.proto.Input = new ProtoInput { aim = dir, headbutt = i < 4 };
+                    b.proto.Input = new ProtoInput { aim = -dir, handL = true, handR = true };
+                    Sim(1, a, b);
+                }
+                Log($"moves headbutt: gripBefore={gripBefore} gripAfter={b.proto.GripCount} hits={b.proto.CleanHitsTaken} conc={F(cBefore)}->{F(b.proto.Concussion)} bKO={b.proto.KoCount} aFell={a.proto.FallCount}");
+                Destroy(root);
+            }
+        }
+
         static void TestHitReact()
         {
             var root = NewRoot("hitreact");

@@ -23,6 +23,7 @@ namespace RagdollFight
     {
         public int arenaCount = 8;
         public float arenaRadius = 3.5f;
+        public bool rooftop;
         public float spacing = 18f;
         public float fixedTimestep = 0.01f;
 
@@ -69,6 +70,8 @@ namespace RagdollFight
             {
                 if (args[i] == "-arenas" && int.TryParse(args[i + 1], out int n)) arenaCount = n;
                 if (args[i] == "-radius" && float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float r)) arenaRadius = r;
+                if (args[i] == "-stage") rooftop = args[i + 1].ToLower() == "rooftop";
+                if (args[i] == "-moves") ProtoAgent.TrainWithMoves = args[i + 1] != "0";
                 if (args[i] == "-eval" && int.TryParse(args[i + 1], out int e)) evalGames = e;
                 if (args[i] == "-timescale" && float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float ts)) Time.timeScale = ts;
                 if (args[i] == "-shaping") Shaping = args[i + 1] != "0";
@@ -94,7 +97,7 @@ namespace RagdollFight
                 }
             }
 
-            Debug.Log($"[ProtoTrain] arenas={arenaCount} radius={arenaRadius} shaping={Shaping} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} bot={ProtoTrainingArena.ForcedBot?.ToString() ?? "mix"} skin={Ragdoll.UseSkin}");
+            Debug.Log($"[ProtoTrain] stage={(rooftop ? "rooftop" : "circle")} moves={ProtoAgent.TrainWithMoves} arenas={arenaCount} radius={arenaRadius} shaping={Shaping} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} bot={ProtoTrainingArena.ForcedBot?.ToString() ?? "mix"} skin={Ragdoll.UseSkin}");
 
             int selfPlayArenas = evalGames > 0 ? 0 : Mathf.RoundToInt(arenaCount * SelfPlayRatio);
             Unity.InferenceEngine.ModelAsset model = null;
@@ -117,6 +120,7 @@ namespace RagdollFight
                 go.transform.position = new Vector3((k % cols) * spacing, 0f, (k / cols) * spacing);
                 var ta = go.AddComponent<ProtoTrainingArena>();
                 ta.arenaRadius = arenaRadius;
+                ta.rooftop = rooftop;
                 ta.selfPlay = k < selfPlayArenas;
                 ta.Build(model, seed: k);
             }
