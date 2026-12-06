@@ -31,7 +31,7 @@ namespace RagdollFight
         public static float[] OppWeights = { 0.40f, 0.25f, 0.20f, 0.15f };
         public static OppType? ForcedBot;
         public static Unity.InferenceEngine.ModelAsset OpponentModel;
-        public static List<(FieldInfo fi, object val)> ProtoOverrides = new List<(FieldInfo, object)>();
+        public static List<(string key, string val)> ProtoOverrides = new List<(string, string)>();
 
         [HideInInspector] public bool selfPlay;
 
@@ -212,7 +212,7 @@ namespace RagdollFight
                 var rd = Ragdoll.Create($"ProtoF{i + 1}", pos, rot, colors[i], transform, BodyShape.Chunky);
                 var pf = rd.gameObject.AddComponent<ProtoFighter>();
                 pf.ApplyBasePreset();
-                foreach (var (fi, v) in ProtoOverrides) fi.SetValue(pf, v);
+                foreach (var (k, v) in ProtoOverrides) pf.ApplyParam(k, v);
                 pf.Init(rd);
                 Fighters[i] = pf;
             }

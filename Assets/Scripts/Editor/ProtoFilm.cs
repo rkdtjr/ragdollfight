@@ -59,7 +59,6 @@ namespace RagdollFight.EditorTools
                     float yaw = Mathf.Atan2(aim.x, aim.y) * Mathf.Rad2Deg;
                     var rd = Ragdoll.Create(n, pos + new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, yaw, 0f), c);
                     var pf = rd.gameObject.AddComponent<ProtoFighter>();
-                    pf.leanGain = leanGain;
                     pf.Init(rd);
                     pf.Input = new ProtoInput { aim = aim };
                     return pf;
@@ -121,7 +120,7 @@ namespace RagdollFight.EditorTools
                     {
                         log.Append($"\n t={s * Dt:F2} P1[{p1.State} tilt{p1.Tilt:F0} hip{p1.Body[Part.Hips].position.y:F2}] P2[{p2.State} tilt{p2.Tilt:F0} hip{p2.Body[Part.Hips].position.y:F2}]");
                         foreach (var (a, b) in pulls)
-                            log.Append($" pull[lean{a.leanGain:F0} grip{a.GripCount} tiltA{a.Tilt:F0} leanA{Mathf.Atan(a.LeanTan.magnitude) * Mathf.Rad2Deg:F0} Fext{a.ExternalForce.magnitude:F0} downA{(a.IsDown ? 1 : 0)} tiltB{b.Tilt:F0} sta{a.Stamina:F2}]");
+                            log.Append($" pull[grip{a.GripCount} tiltA{a.Tilt:F0} Fext{a.ExternalForce.magnitude:F0} downA{(a.IsDown ? 1 : 0)} tiltB{b.Tilt:F0} sta{a.Stamina:F2}]");
                     }
                 }
                 RenderTexture.active = null;
@@ -149,7 +148,7 @@ namespace RagdollFight.EditorTools
             var args = Environment.GetCommandLineArgs();
             string outPng = "portrait.png";
             var shape = BodyShape.Chunky;
-            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var sets = new System.Collections.Generic.List<(string, string)>();
             for (int i = 0; i < args.Length - 1; i++)
             {
                 if (args[i] == "-filmOut") outPng = args[i + 1];
@@ -158,9 +157,7 @@ namespace RagdollFight.EditorTools
                     {
                         var parts = kv.Split('=');
                         if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
-                        if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
-                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                        sets.Add((parts[0].Trim(), parts[1].Trim()));
                     }
             }
             var prevMode = Physics.simulationMode;
@@ -183,7 +180,7 @@ namespace RagdollFight.EditorTools
 
                 var rd = Ragdoll.Create("P", Vector3.up * 0.02f, Quaternion.identity, new Color(0.35f, 0.6f, 0.95f), null, shape);
                 var pf = rd.gameObject.AddComponent<ProtoFighter>();
-                foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                foreach (var (pk, pv) in sets) pf.ApplyParam(pk, pv);
                 pf.Init(rd);
 
                 var cam = new GameObject("Cam").AddComponent<Camera>();
@@ -250,7 +247,7 @@ namespace RagdollFight.EditorTools
             string outDir = "film_getup", inp = "none";
             float yaw0 = 0f;
             var shape = BodyShape.Human;
-            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var sets = new System.Collections.Generic.List<(string, string)>();
             for (int i = 0; i < args.Length - 1; i++)
             {
                 if (args[i] == "-filmOut") outDir = args[i + 1];
@@ -262,9 +259,7 @@ namespace RagdollFight.EditorTools
                     {
                         var parts = kv.Split('=');
                         if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
-                        if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
-                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                        sets.Add((parts[0].Trim(), parts[1].Trim()));
                     }
             }
             Directory.CreateDirectory(outDir);
@@ -292,7 +287,7 @@ namespace RagdollFight.EditorTools
                 {
                     var rd = Ragdoll.Create("F" + k, Vector3.up * 0.02f, Quaternion.Euler(0f, yaws[k], 0f), new Color(0.35f, 0.6f, 0.95f), null, shape);
                     var pf = rd.gameObject.AddComponent<ProtoFighter>();
-                    foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                    foreach (var (pk, pv) in sets) pf.ApplyParam(pk, pv);
                     pf.Init(rd);
                     fs.Add(pf);
                 }
@@ -368,7 +363,7 @@ namespace RagdollFight.EditorTools
         {
             string outDir = "film", camMode = "front";
             var shape = BodyShape.Human;
-            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var sets = new System.Collections.Generic.List<(string, string)>();
             var args = Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
             {
@@ -380,9 +375,7 @@ namespace RagdollFight.EditorTools
                     {
                         var parts = kv.Split('=');
                         if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
-                        if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
-                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                        sets.Add((parts[0].Trim(), parts[1].Trim()));
                     }
             }
             Directory.CreateDirectory(outDir);
@@ -408,7 +401,7 @@ namespace RagdollFight.EditorTools
                 {
                     var rd = Ragdoll.Create(n, pos, Quaternion.Euler(0f, yaw, 0f), c, null, shape);
                     var pf = rd.gameObject.AddComponent<ProtoFighter>();
-                    foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                    foreach (var (pk, pv) in sets) pf.ApplyParam(pk, pv);
                     pf.Init(rd);
                     return pf;
                 }
@@ -663,7 +656,7 @@ namespace RagdollFight.EditorTools
             int seed = 0;
             float botPunchMin = -1f, botPunchMax = -1f, followDist = 0f;
             var shape = BodyShape.Human;
-            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var sets = new System.Collections.Generic.List<(string, string)>();
             Vector3 followMid = Vector3.zero;
             var botSets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
             var args = Environment.GetCommandLineArgs();
@@ -689,9 +682,7 @@ namespace RagdollFight.EditorTools
                     {
                         var parts = kv.Split('=');
                         if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
-                        if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
-                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                        sets.Add((parts[0].Trim(), parts[1].Trim()));
                     }
             }
             Directory.CreateDirectory(outDir);
@@ -746,7 +737,7 @@ namespace RagdollFight.EditorTools
                     {
                         var rd = Ragdoll.Create(n, pos, Quaternion.Euler(0f, yaw, 0f), c, root, shape);
                         var pf = rd.gameObject.AddComponent<ProtoFighter>();
-                        foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                        foreach (var (pk, pv) in sets) pf.ApplyParam(pk, pv);
                         pf.Init(rd);
                         return pf;
                     }
@@ -828,7 +819,7 @@ namespace RagdollFight.EditorTools
         public static void RunRooftop()
         {
             string outDir = "film"; float seconds = 40f; int seed = 0;
-            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var sets = new System.Collections.Generic.List<(string, string)>();
             var botSets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, float)>();
             var args = Environment.GetCommandLineArgs();
             var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -841,8 +832,7 @@ namespace RagdollFight.EditorTools
                     foreach (var kv in args[i + 1].Split(';'))
                     {
                         var parts = kv.Split('='); if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim()); if (fi == null) { Debug.Log("[Film] unknown field " + parts[0]); continue; }
-                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], inv)));
+                        sets.Add((parts[0].Trim(), parts[1].Trim()));
                     }
                 if (args[i] == "-botSet")
                     foreach (var kv in args[i + 1].Split(';'))
@@ -916,7 +906,7 @@ namespace RagdollFight.EditorTools
                     {
                         var rd = Ragdoll.Create(n, pos, Quaternion.Euler(0f, yaw, 0f), c, root, BodyShape.Chunky);
                         var pf = rd.gameObject.AddComponent<ProtoFighter>();
-                        foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                        foreach (var (pk, pv) in sets) pf.ApplyParam(pk, pv);
                         pf.Init(rd);
                         return pf;
                     }
@@ -955,7 +945,6 @@ namespace RagdollFight.EditorTools
                             sumHip += f.Body[Part.Hips].position.y;
                             sumHipTilt += Vector3.Angle(f.Body[Part.Hips].transform.up, Vector3.up);
                             sumWaist += Vector3.Angle(f.Body[Part.Chest].transform.up, f.Body[Part.Hips].transform.up);
-                            sumLean += Mathf.Atan(f.LeanTan.magnitude) * Mathf.Rad2Deg;
                             Vector3 dd = A.Body[Part.Hips].position - B.Body[Part.Hips].position; dd.y = 0f; sumDist += dd.magnitude;
                         }
                     {
@@ -1005,7 +994,7 @@ namespace RagdollFight.EditorTools
         public static void RunMoves()
         {
             string outDir = "moves_film";
-            var sets = new System.Collections.Generic.List<(System.Reflection.FieldInfo, object)>();
+            var sets = new System.Collections.Generic.List<(string, string)>();
             var args = Environment.GetCommandLineArgs();
             for (int i = 0; i < args.Length - 1; i++)
             {
@@ -1014,8 +1003,7 @@ namespace RagdollFight.EditorTools
                     foreach (var kv in args[i + 1].Split(';'))
                     {
                         var parts = kv.Split('='); if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim()); if (fi == null) continue;
-                        sets.Add((fi, fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)));
+                        sets.Add((parts[0].Trim(), parts[1].Trim()));
                     }
             }
             Directory.CreateDirectory(outDir);
@@ -1042,7 +1030,7 @@ namespace RagdollFight.EditorTools
                     var rd = Ragdoll.Create(n, pos, Quaternion.Euler(0f, yaw, 0f), c, null, BodyShape.Chunky);
                     var pf = rd.gameObject.AddComponent<ProtoFighter>();
                     pf.ApplyBasePreset();
-                    foreach (var (fi, v) in sets) fi.SetValue(pf, v);
+                    foreach (var (pk, pv) in sets) pf.ApplyParam(pk, pv);
                     pf.Init(rd);
                     return pf;
                 }

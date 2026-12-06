@@ -21,7 +21,7 @@ namespace RagdollFight.EditorTools
         /// <summary>-protoPunchCap 1,1.5,2.5 : punch·duel 테스트를 펀치 구간 근력 배율별로 반복</summary>
         static float punchCap = -1f;
         /// <summary>-protoSet "a=1;b=2" : ProtoFighter 공개 필드를 테스트 전체에 덮어씀 (변형 비교용)</summary>
-        static readonly List<(System.Reflection.FieldInfo f, object v)> overrides = new List<(System.Reflection.FieldInfo, object)>();
+        static readonly List<(string k, string v)> overrides = new List<(string, string)>();
         /// <summary>-protoBody human|chunky</summary>
         static BodyShape bodyShape = BodyShape.Human;
         /// <summary>-botSet "a=1;b=2" : ProtoBot 공개 필드 덮어씀</summary>
@@ -73,11 +73,7 @@ namespace RagdollFight.EditorTools
                     foreach (var kv in args[i + 1].Split(';').Where(x => x.Contains("=")))
                     {
                         var parts = kv.Split('=');
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
-                        if (fi == null) { Log("unknown field " + parts[0]); continue; }
-                        object val = fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
-                        overrides.Add((fi, val));
-                        Log($"override {fi.Name}={val}");
+                        overrides.Add((parts[0].Trim(), parts[1].Trim()));
                     }
             try
             {
@@ -202,8 +198,8 @@ namespace RagdollFight.EditorTools
         {
             var rd = Ragdoll.Create("Proto", pos, rot, Color.red, root, bodyShape);
             var pf = rd.gameObject.AddComponent<ProtoFighter>();
-            if (punchCap > 0f) pf.punchCapScale = punchCap;
-            foreach (var (fi, v) in overrides) fi.SetValue(pf, v);
+            if (punchCap > 0f) pf.muscleCapScale = punchCap;
+            foreach (var (k, v) in overrides) pf.ApplyParam(k, v);
             cfg?.Invoke(pf);
             pf.Init(rd);
             return new Fighter { body = rd, proto = pf };
@@ -389,7 +385,7 @@ namespace RagdollFight.EditorTools
             {
                 var root = NewRoot("punchInPlace");
                 Floor(root);
-                var f = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.identity, p => { p.punchStrength = arm; p.staminaRegen = 10f; });
+                var f = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.identity, p => { p.Controller.armStrikeEffort = Mathf.Clamp01(Mathf.Sqrt(arm / 11f)); p.staminaRegen = 10f; });
                 f.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, false, false);
                 Sim(300, f);
                 Vector3 c0 = f.Com();
@@ -500,7 +496,7 @@ namespace RagdollFight.EditorTools
                     {
                         var root = NewRoot("punch");
                         Floor(root);
-                        var atk = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => { p.punchStrength = arm; p.autoAim = aa; });
+                        var atk = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => { p.Controller.armStrikeEffort = Mathf.Clamp01(Mathf.Sqrt(arm / 11f)); p.Controller.autoAim = aa; });
                         var tgt = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f), NoKO);
                         atk.proto.Opponent = tgt.proto; tgt.proto.Opponent = atk.proto;
                         atk.SetInput(Vector2.zero, new Vector2(0f, 1f), pitch, false, false);
@@ -641,7 +637,7 @@ namespace RagdollFight.EditorTools
                     {
                         var root = NewRoot("range");
                         Floor(root);
-                        var atk = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => p.enableReachAdjust = adjust);
+                        var atk = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => p.Controller.enableReachAdjust = adjust);
                         var tgt = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f), NoKO);
                         atk.proto.Opponent = tgt.proto; tgt.proto.Opponent = atk.proto;
                         atk.SetInput(Vector2.zero, aimV, pitch, false, false);
@@ -768,7 +764,7 @@ namespace RagdollFight.EditorTools
                     {
                         var root = NewRoot("grab");
                         Floor(root);
-                        var a = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => p.grabAttractDist = attract);
+                        var a = MakeProto(root, new Vector3(0f, 0.02f, -d), Quaternion.identity, p => p.Controller.grabAttractDist = attract);
                         var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f), NoKO);
                         a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
                         a.SetInput(Vector2.zero, new Vector2(0f, 1f), pitch, false, false);
@@ -934,7 +930,6 @@ namespace RagdollFight.EditorTools
                     var a = MakeProto(root, new Vector3(Random.Range(-0.05f, 0.05f), 0.02f, -0.55f), Quaternion.Euler(0f, Random.Range(-8f, 8f), 0f));
                     var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f + Random.Range(-15f, 15f), 0f), NoKO);
                     a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
-                    a.proto.enableGripLean = cap;
                     if (ko) b.proto.koBaseTime = b.proto.koMaxTime = 10f;
                     a.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, false, false);
                     b.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
@@ -1135,7 +1130,7 @@ namespace RagdollFight.EditorTools
                 Sim(200, a, b);
                 for (int i = 0; i < 150 && a.proto.GripCount < 2; i++) { a.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, true, true); Sim(1, a, b); }
                 int grip0 = a.proto.GripCount;
-                int bPress = 0, sup0 = b.proto.PunchSuppressed, pc0 = b.proto.PunchCount, hits0 = a.proto.CleanHitsTaken;
+                int bPress = 0, pc0 = b.proto.PunchCount, hits0 = a.proto.CleanHitsTaken;
                 float maxConc = 0f, koAt = -1f, gripLostAt = -1f, bDown = 0f, bFeetOff = 0f, bHeadMinusAHead = 0f;
                 var hitJ = new List<float>();
                 int hitIdx = a.proto.HeadHits.Count;
@@ -1167,7 +1162,7 @@ namespace RagdollFight.EditorTools
                     if (hh.enter || hh.impulse > 0.3f) strikeHits.Append($" {pn}:{F(hh.impulse)}/v{F(hh.relSpeed)}{(hh.enter ? "e" : "")}");
                 }
                 Log($"heldhit {(lift ? "lifted" : "held")} strikeContacts parts[{string.Join(" ", partHist.Select(kv => kv.Key + "=" + kv.Value))}] |{strikeHits}");
-                Log($"heldhit {(lift ? "lifted" : "held")} noPunchWhileDown={suppress}: grips={grip0} | B press={bPress} suppressed={b.proto.PunchSuppressed - sup0} strikes={b.proto.PunchCount - pc0} | " +
+                Log($"heldhit {(lift ? "lifted" : "held")} noPunchWhileDown={suppress}: grips={grip0} | B press={bPress} strikes={b.proto.PunchCount - pc0} | " +
                     $"A hits={a.proto.CleanHitsTaken - hits0} J[{string.Join(",", hitJ.Select(F))}] maxConc={F(maxConc)} KO@{(koAt < 0 ? "-" : F(koAt))} gripLost@{(gripLostAt < 0 ? "-" : F(gripLostAt))} | " +
                     $"B downOrGetup={F(bDown)}s feetOff={F(bFeetOff)}s headAboveA={F(bHeadMinusAHead)}m");
                 Destroy(root);
@@ -1472,7 +1467,7 @@ namespace RagdollFight.EditorTools
 
         static void TestDirectPose()
         {
-            // 1. DirectPose 펀치: ProtoInput 없이 Windup → Strike 목표 자세 전환만으로 타격
+            // 1. DirectPose 펀치: 동작 이름(enum) 없이 순수 관절 회전(LimbPose) + 근육 긴장도(effort) + IK만으로 타격
             {
                 var root = NewRoot("posePunch");
                 Floor(root);
@@ -1487,30 +1482,34 @@ namespace RagdollFight.EditorTools
                 {
                     Vector3 d = b.Com() - a.Com(); d.y = 0f;
                     Vector2 dir = d.sqrMagnitude > 1e-4f ? new Vector2(d.x, d.z).normalized : new Vector2(0f, 1f);
-                    // Windup (0.15s)
+                    // 뒤로 당긴 목표 자세 (0.15s)
                     for (int i = 0; i < 15; i++)
                     {
                         var p = PoseTarget.Neutral(dir);
-                        p.pitch = 0.25f;
-                        p.armR = ArmPose.Windup;
-                        p.chestTwistDeg = 35f;
-                        p.chestPitchDeg = -8f;
+                        Quaternion chestRot = a.body[Part.Chest].rotation;
+                        Vector3 fw = new Vector3(dir.x, 0f, dir.y);
+                        Vector3 outW = Vector3.Cross(Vector3.up, fw);
+                        Vector3 wd = (Quaternion.AngleAxis(-20f, Vector3.up) * outW + Vector3.up * Mathf.Tan(18f * Mathf.Deg2Rad)).normalized;
+                        p.armR = new LimbPose { upperRot = ProtoPoseIK.UpperHingeRot(chestRot, wd, fw), lowerRot = Quaternion.Euler(-100f, 0f, 0f), effort = 1f, damperScale = 1f };
+                        p.chestEuler = new Vector3(-8f, 35f, 0f);
                         a.proto.TargetPose = p;
                         Sim(1, a, b);
                     }
-                    // Strike (0.10s)
+                    // 앞으로 뻗는 목표 자세 (0.10s)
                     for (int i = 0; i < 10; i++)
                     {
                         var p = PoseTarget.Neutral(dir);
-                        p.pitch = 0.25f;
-                        p.armR = ArmPose.Strike;
-                        p.chestTwistDeg = -58f;
-                        p.chestPitchDeg = 16f;
-                        p.lungeVel = new Vector3(dir.x, 0f, dir.y) * 1.4f;
+                        Quaternion chestRot = a.body[Part.Chest].rotation;
+                        Vector3 sh = a.proto.ShoulderPos(false);
+                        Vector3 tgt = b.body[Part.Head].position;
+                        a.proto.ArmLengths(false, out float L1, out float L2);
+                        p.armR = ProtoPoseIK.ArmIKHorizontal(chestRot, sh, tgt - sh, (tgt - sh).magnitude + 0.12f, L1, L2, 1f, 1f, 0.15f);
+                        p.chestEuler = new Vector3(16f, -58f, 0f);
+                        p.stepVel = new Vector3(dir.x, 0f, dir.y) * 1.4f;
                         a.proto.TargetPose = p;
                         Sim(1, a, b);
                     }
-                    // Rest (0.25s)
+                    // 평상시 회복 (0.25s)
                     for (int i = 0; i < 25; i++)
                     {
                         a.proto.TargetPose = PoseTarget.Neutral(dir);
@@ -1518,11 +1517,11 @@ namespace RagdollFight.EditorTools
                     }
                 }
                 int strikeHits = b.proto.HeadHits.Count(h => h.fromFighter && h.byStrike);
-                Log($"pose punch (DirectPose): cleanHits={b.proto.CleanHitsTaken} strikeHits={strikeHits} conc={F(b.proto.Concussion)} bKO={b.proto.KoCount} aFell={a.proto.FallCount}");
+                Log($"pose punch (PureBody DirectPose): cleanHits={b.proto.CleanHitsTaken} strikeHits={strikeHits} conc={F(b.proto.Concussion)} bKO={b.proto.KoCount} aFell={a.proto.FallCount}");
                 Destroy(root);
             }
 
-            // 2. DirectPose 잡기 + 들기: Reach+grip → Raise+lift 전환만으로 KO 상대 들기
+            // 2. DirectPose 잡기 + 들기: 순수 팔 목표점 도달 + grip → 머리 위 관절 회전 + lift
             {
                 var root = NewRoot("poseLift");
                 Floor(root);
@@ -1542,8 +1541,11 @@ namespace RagdollFight.EditorTools
                     Vector2 dir = new Vector2(d.x, d.z).normalized;
                     var p = PoseTarget.Neutral(dir);
                     p.move = d.magnitude > 0.55f ? dir * 0.6f : Vector2.zero;
-                    p.pitch = -0.3f;
-                    p.armL = p.armR = ArmPose.Reach;
+                    p.crouch = 0.3f;
+                    Quaternion cr = a.body[Part.Chest].rotation;
+                    Vector3 tgt = b.body[Part.Hips].position;
+                    p.armL = ProtoPoseIK.ReachPoint(cr, a.proto.ShoulderPos(true), tgt, 0.28f);
+                    p.armR = ProtoPoseIK.ReachPoint(cr, a.proto.ShoulderPos(false), tgt, 0.28f);
                     p.gripL = p.gripR = true;
                     a.proto.TargetPose = p;
                     Sim(1, a, b);
@@ -1555,18 +1557,21 @@ namespace RagdollFight.EditorTools
                     Vector3 d = b.Com() - a.Com(); d.y = 0f;
                     Vector2 dir = new Vector2(d.x, d.z).normalized;
                     var p = PoseTarget.Neutral(dir);
-                    p.armL = p.armR = ArmPose.Raise;
+                    Quaternion cr = a.body[Part.Chest].rotation;
+                    var upArm = new LimbPose { upperRot = Quaternion.Euler(-165f, 0f, 0f), lowerRot = Quaternion.identity, effort = 0.28f, damperScale = 1f };
+                    p.armL = a.proto.IsHandGripping(true) ? upArm : ProtoPoseIK.ReachPoint(cr, a.proto.ShoulderPos(true), b.body[Part.Chest].position, 0.28f);
+                    p.armR = a.proto.IsHandGripping(false) ? upArm : ProtoPoseIK.ReachPoint(cr, a.proto.ShoulderPos(false), b.body[Part.Chest].position, 0.28f);
                     p.gripL = p.gripR = true;
                     p.lift = true;
                     a.proto.TargetPose = p;
                     Sim(1, a, b);
                     maxY = Mathf.Max(maxY, b.Com().y);
                 }
-                Log($"pose lift (DirectPose): gripAt={F(gripT)}s endGrips={a.proto.GripCount} lifting={a.proto.IsLifting} maxBComY={F(maxY)}m endBComY={F(b.Com().y)}m aFell={a.proto.FallCount}");
+                Log($"pose lift (PureBody DirectPose): gripAt={F(gripT)}s endGrips={a.proto.GripCount} lifting={a.proto.IsLifting} maxBComY={F(maxY)}m endBComY={F(b.Com().y)}m aFell={a.proto.FallCount}");
                 Destroy(root);
             }
 
-            // 3. DirectPose 점프 + 공중 드롭킥
+            // 3. DirectPose 점프 + 공중 다리 관절 오버라이드(드롭킥 자세)
             {
                 var root = NewRoot("poseJump");
                 Floor(root);
@@ -1582,8 +1587,9 @@ namespace RagdollFight.EditorTools
                     p.jump = i == 0;
                     if (i >= 10 && i < 38)
                     {
-                        p.legs = LegPose.Dropkick;
-                        p.chestPitchDeg = -18f;
+                        var dk = new LimbPose { upperRot = Quaternion.Euler(-95f, 0f, 0f), lowerRot = Quaternion.Euler(5f, 0f, 0f), effort = 1f, damperScale = 0.15f, overrideGait = true };
+                        p.legL = p.legR = dk;
+                        p.chestEuler = new Vector3(-18f, 0f, 0f);
                         if (i == 10) p.diveTorqueDir = -1f;
                     }
                     a.proto.TargetPose = p;
@@ -1591,7 +1597,7 @@ namespace RagdollFight.EditorTools
                     apex = Mathf.Max(apex, a.HipY);
                     maxTilt = Mathf.Max(maxTilt, a.Tilt);
                 }
-                Log($"pose jump+dropkick (DirectPose): jumps={a.proto.JumpCount} apex={F(apex)}m maxTilt={F(maxTilt)}deg endTilt={F(a.Tilt)}deg fell={a.proto.FallCount}");
+                Log($"pose jump+dropkick (PureBody DirectPose): jumps={a.proto.JumpCount} apex={F(apex)}m maxTilt={F(maxTilt)}deg endTilt={F(a.Tilt)}deg fell={a.proto.FallCount}");
                 Destroy(root);
             }
         }

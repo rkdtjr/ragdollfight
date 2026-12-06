@@ -95,10 +95,7 @@ namespace RagdollFight
                     {
                         var parts = kv.Split('=');
                         if (parts.Length != 2) continue;
-                        var fi = typeof(ProtoFighter).GetField(parts[0].Trim());
-                        if (fi == null) continue;
-                        object val = fi.FieldType == typeof(bool) ? (object)bool.Parse(parts[1]) : float.Parse(parts[1], CultureInfo.InvariantCulture);
-                        ProtoTrainingArena.ProtoOverrides.Add((fi, val));
+                        ProtoTrainingArena.ProtoOverrides.Add((parts[0].Trim(), parts[1].Trim()));
                     }
                 }
             }

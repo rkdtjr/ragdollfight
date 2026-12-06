@@ -2,64 +2,155 @@ using UnityEngine;
 
 namespace RagdollFight.Proto
 {
-    /// <summary>팔 한쪽의 목표 자세 (하위 물리 계층이 관절 Drive + MuscleCap 제약 안에서 이동)</summary>
-    public enum ArmPose
+    /// <summary>
+    /// 2관절 사지(팔·다리)의 물리 목표 자세.
+    /// 동작 이름(펀치·킥·만세 등)이 아니라 순수 관절 목표 회전과 근육 긴장도(0..1)만 담는다.
+    /// </summary>
+    public struct LimbPose
     {
-        Rest,       // 평상시 (내린 팔 + 걷기 흔들기 / 발이 뜬 누운 상태면 바닥 짚기)
-        Windup,     // 뒤로 당긴 준비 자세 (수평 ㄱ자 또는 가슴 앞 당김)
-        Strike,     // 앞으로 뻗는 타격 자세 (높은 근력·낮은 감쇠, 2관절 IK / 직선 뻗기)
-        Reach,      // 상대를 향해 뻗어 잡기·유지 자세
-        Raise,      // 머리 위 만세 자세 (잡고 있으면 들기 보조 발동)
-    }
+        public Quaternion upperRot;     // 부모(Chest/Hips) 기준 위 관절 목표 회전
+        public Quaternion lowerRot;     // 위 관절 기준 아래 관절 목표 회전
+        public float effort;            // 근육 긴장도 0..1 (신체 MaxTorque / MaxDrive 범위 내)
+        public float damperScale;       // 감쇠 비율 (0 이하이면 1.0)
+        public bool overrideGait;       // 다리 전용: true면 보행 IK 대신 위 관절 목표각을 직접 추종
 
-    /// <summary>하체 목표 자세</summary>
-    public enum LegPose
-    {
-        Gait,           // 걸음 기반 균형·이동 (기본)
-        KickChamberL,   // 왼발 무릎 당김
-        KickExtendL,    // 왼발 전방 하이킥
-        KickChamberR,   // 오른발 무릎 당김
-        KickExtendR,    // 오른발 전방 하이킥
-        Dropkick,       // 양발 전방 수평 드롭킥
+        public static LimbPose RelaxedArm(bool left) => new LimbPose
+        {
+            upperRot = Quaternion.Euler(-8f, 0f, left ? -22f : 22f),
+            lowerRot = Quaternion.Euler(-15f, 0f, 0f),
+            effort = 0.04f,
+            damperScale = 1f,
+        };
+
+        public static LimbPose GaitLeg() => new LimbPose
+        {
+            upperRot = Quaternion.identity,
+            lowerRot = Quaternion.identity,
+            effort = 0.285f,
+            damperScale = 1f,
+            overrideGait = false,
+        };
     }
 
     /// <summary>
-    /// 하위 물리 계층(ProtoFighter.StepPose)이 받는 목표 자세 + 물리 의도.
-    /// - 상위 계층(사람·ProtoBot·고수준 RL): ProtoInput → 버튼/타이머 해석 → PoseTarget 생성
-    /// - 저수준 포즈 RL(확장): PoseTarget을 직접 출력 → 동일한 물리 몸통·관절 제약 위에서 작동
+    /// 하위 물리 계층(ProtoFighter.StepPose)이 받는 순수 신체 목표 자세.
+    /// 동작 이름·기술별 배율·타이머가 전혀 없으며, 오직 신체 부위 목표각·근육 긴장도·잡기·보행 의도만 전달한다.
     /// </summary>
     public struct PoseTarget
     {
-        // 이동·시선
-        public Vector2 move;          // 월드 xz 이동 의도 (크기 0~1)
-        public Vector2 aim;           // 월드 xz 시선 방향 (0 = 유지)
-        public float pitch;           // 조준 상하 -1(아래) ~ 1(위)
-        public Vector3 lungeVel;      // 전진 스텝 속도 (지면 마찰력 한도 내)
+        // 보행·시선·균형
+        public Vector2 move;            // 월드 xz 이동 의도 (0..1)
+        public Vector2 aim;             // 월드 xz 시선 방향 (0 = 유지)
+        public float crouch;            // 웅크림 0..1 (골반 목표 높이 하강)
+        public Vector3 stepVel;         // 지면 마찰 한도 내 추가 스텝 속도
 
-        // 상체·머리 목표 자세 (Chest / Head 관절 목표각, 도)
-        public float chestPitchDeg;   // 앞(+) / 뒤(-) 숙임
-        public float chestTwistDeg;   // 좌우 비틀기 (yaw)
-        public float chestRollDeg;    // 좌우 기울기 (roll)
-        public float headPitchDeg;    // 머리 앞(+) / 뒤(-)
-        public float spineBoost;      // 상체·머리 근력 배율 (0 이하이면 1로 취급)
+        // 몸통·머리 (관절 목표각 도 + 근육 긴장도 0..1)
+        public Vector3 chestEuler;      // (pitch, yaw, roll)
+        public float chestEffort;       // 0..1
+        public float chestDamperScale;  // <=0이면 신체 기본 감쇠
+        public Vector3 headEuler;       // (pitch, yaw, roll)
+        public float headEffort;        // 0..1
+        public float headDamperScale;   // <=0이면 신체 기본 감쇠
 
-        // 팔 목표 자세 & 잡기·들기
-        public ArmPose armL, armR;
-        public bool gripL, gripR;     // true = 손끝 접촉 시 잡기 / 유지, false = 놓기
-        public bool lift;             // true = 잡고 있는 대상 들기 보조
+        // 팔 좌·우 (순수 관절 목표 회전 + 근육 긴장도 + 잡기/들기)
+        public LimbPose armL, armR;
+        public bool gripL, gripR;       // true = 손끝 접촉 시 잡기 / 유지, false = 놓기
+        public bool lift;               // true = 잡고 있는 대상 들기 (작용-반작용)
 
-        // 하체 자세 & 도약/공중 다이빙 펄스
-        public LegPose legs;
-        public bool jump;             // 접지 시 1회 도약 펄스
-        public float diveTorqueDir;   // 공중 수평 눕힘 펄스 (0=없음, +1=앞 다이빙 박치기, -1=뒤 드롭킥)
+        // 다리 좌·우 (overrideGait=false면 보행 IK, true면 관절 목표 회전 직접 추종)
+        public LimbPose legL, legR;
+
+        // 도약·공중 수평 회전 펄스
+        public bool jump;
+        public float diveTorqueDir;
 
         public static PoseTarget Neutral(Vector2 aimDir) => new PoseTarget
         {
             aim = aimDir,
-            spineBoost = 1f,
-            armL = ArmPose.Rest,
-            armR = ArmPose.Rest,
-            legs = LegPose.Gait,
+            chestEffort = 0.42f,
+            chestDamperScale = 0.65f,
+            headEffort = 0.42f,
+            headDamperScale = 0.55f,
+            armL = LimbPose.RelaxedArm(true),
+            armR = LimbPose.RelaxedArm(false),
+            legL = LimbPose.GaitLeg(),
+            legR = LimbPose.GaitLeg(),
         };
+    }
+
+    /// <summary>월드 방향/목표점 → 관절 목표 회전(LimbPose) 변환용 순수 기하학(IK) 유틸</summary>
+    public static class ProtoPoseIK
+    {
+        /// <summary>위팔을 월드 방향 dir로 향하게 하는 가슴 기준 목표 회전</summary>
+        public static Quaternion UpperAimRot(Quaternion chestRot, Vector3 worldDir, float dropDeg = 0f)
+        {
+            Vector3 d = worldDir.sqrMagnitude > 1e-6f ? worldDir.normalized : Vector3.forward;
+            if (dropDeg != 0f)
+            {
+                Vector3 side = Vector3.Cross(Vector3.up, d);
+                if (side.sqrMagnitude > 1e-4f) d = Quaternion.AngleAxis(dropDeg, side.normalized) * d;
+            }
+            Vector3 local = Quaternion.Inverse(chestRot) * d;
+            return Quaternion.FromToRotation(Vector3.down, local);
+        }
+
+        /// <summary>위팔을 월드 방향 dir로, 팔꿈치 굽힘 축이 세로(수평면 스윙)가 되도록 정렬하는 회전</summary>
+        public static Quaternion UpperHingeRot(Quaternion chestRot, Vector3 worldDir, Vector3 bendToward)
+        {
+            var chestInv = Quaternion.Inverse(chestRot);
+            Vector3 Y = chestInv * (-worldDir.normalized);
+            Vector3 X = Vector3.ProjectOnPlane(chestInv * Vector3.up, Y);
+            if (X.sqrMagnitude < 1e-4f) X = Vector3.ProjectOnPlane(chestInv * bendToward, Y);
+            X.Normalize();
+            Vector3 Z = Vector3.Cross(X, Y);
+            if (Vector3.Dot(Z, chestInv * bendToward) < 0f) { X = -X; Z = -Z; }
+            return Quaternion.LookRotation(Z, Y);
+        }
+
+        /// <summary>직선 뻗기: 어깨→목표점 방향으로 팔을 곧게 뻗는 LimbPose</summary>
+        public static LimbPose ReachPoint(Quaternion chestRot, Vector3 shoulderPos, Vector3 worldTarget, float effort, float damperScale = 1f) => new LimbPose
+        {
+            upperRot = UpperAimRot(chestRot, worldTarget - shoulderPos),
+            lowerRot = Quaternion.identity,
+            effort = effort,
+            damperScale = damperScale,
+        };
+
+        /// <summary>수평면 2관절 IK (팔꿈치가 바깥에 놓이고 아래팔이 안쪽으로 접히며 목표점으로 뻗음)</summary>
+        public static LimbPose ArmIKHorizontal(Quaternion chestRot, Vector3 shoulderPos, Vector3 worldDir, float dist, float L1, float L2, float side, float effort, float damperScale = 1f)
+        {
+            Vector3 dir = worldDir.sqrMagnitude > 1e-6f ? worldDir.normalized : Vector3.forward;
+            float d = Mathf.Clamp(dist, Mathf.Abs(L1 - L2) + 0.05f, L1 + L2);
+            float alpha = Mathf.Acos(Mathf.Clamp((L1 * L1 + d * d - L2 * L2) / (2f * L1 * d), -1f, 1f)) * Mathf.Rad2Deg;
+            float bend = 180f - Mathf.Acos(Mathf.Clamp((L1 * L1 + L2 * L2 - d * d) / (2f * L1 * L2), -1f, 1f)) * Mathf.Rad2Deg;
+            Vector3 up = Vector3.ProjectOnPlane(Vector3.up, dir).normalized;
+            if (up.sqrMagnitude < 1e-4f) up = Vector3.up;
+            Vector3 upper = Quaternion.AngleAxis(side * alpha, up) * dir;
+            return new LimbPose
+            {
+                upperRot = UpperHingeRot(chestRot, upper, dir),
+                lowerRot = Quaternion.Euler(-bend, 0f, 0f),
+                effort = effort,
+                damperScale = damperScale,
+            };
+        }
+
+        /// <summary>수직면 2관절 IK (팔꿈치가 아래로 접히며 목표점으로 뻗음)</summary>
+        public static LimbPose ArmIKVertical(Quaternion chestRot, Vector3 worldDir, float dist, float L1, float L2, float effort, float damperScale = 1f)
+        {
+            Vector3 dir = worldDir.sqrMagnitude > 1e-6f ? worldDir.normalized : Vector3.forward;
+            float d = Mathf.Clamp(dist, Mathf.Abs(L1 - L2) + 0.05f, L1 + L2);
+            float cosA = Mathf.Clamp((L1 * L1 + d * d - L2 * L2) / (2f * L1 * d), -1f, 1f);
+            float alpha = Mathf.Acos(cosA) * Mathf.Rad2Deg;
+            float cosK = Mathf.Clamp((L1 * L1 + L2 * L2 - d * d) / (2f * L1 * L2), -1f, 1f);
+            float bend = 180f - Mathf.Acos(cosK) * Mathf.Rad2Deg;
+            return new LimbPose
+            {
+                upperRot = UpperAimRot(chestRot, dir, alpha),
+                lowerRot = Quaternion.Euler(-bend, 0f, 0f),
+                effort = effort,
+                damperScale = damperScale,
+            };
+        }
     }
 }
