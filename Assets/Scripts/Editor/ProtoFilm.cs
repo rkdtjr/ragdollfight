@@ -1230,5 +1230,142 @@ namespace RagdollFight.EditorTools
                 FighterController.Rules = prevRules;
             }
         }
+
+        /// <summary>
+        /// 순수 뉴턴 들기 저항 데모:
+        /// 왼쪽 = KO된 상대 들기 (축 늘어짐 -> 안정적 들기·운반),
+        /// 오른쪽 = 살아있는 상대 들기 + 위에서 야랄발광(펀치·킥·박치기·몸비틀기 -> 합성 CoM 이탈 + 지렛대 토크로 밑에 사람 휘청·제어 붕괴).
+        /// -executeMethod RagdollFight.EditorTools.ProtoFilm.RunLiftStruggle -filmOut DIR
+        /// </summary>
+        public static void RunLiftStruggle()
+        {
+            string outDir = "film_lift_struggle";
+            float seconds = 6.0f;
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == "-filmOut") outDir = args[i + 1];
+                if (args[i] == "-filmSeconds") seconds = float.Parse(args[i + 1]);
+            }
+            Directory.CreateDirectory(outDir);
+            var prevMode = Physics.simulationMode;
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Physics.simulationMode = SimulationMode.Script;
+            Physics.defaultSolverIterations = 12;
+            Physics.defaultSolverVelocityIterations = 4;
+            try
+            {
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                floor.transform.localScale = new Vector3(24f, 1f, 12f);
+                floor.transform.position = new Vector3(0f, -0.5f, 0f);
+                floor.GetComponent<Renderer>().sharedMaterial = new Material(Shader.Find("Standard")) { color = new Color(0.45f, 0.45f, 0.48f) };
+                var light = new GameObject("Sun").AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+                light.shadows = LightShadows.Soft;
+                RenderSettings.ambientLight = new Color(0.45f, 0.45f, 0.5f);
+
+                ProtoFighter Make(string n, Vector3 pos, Vector2 aim, Color c, float horizScale)
+                {
+                    float yaw = Mathf.Atan2(aim.x, aim.y) * Mathf.Rad2Deg;
+                    var rd = Ragdoll.Create(n, pos + new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, yaw, 0f), c, null, BodyShape.Chunky);
+                    var pf = rd.gameObject.AddComponent<ProtoFighter>();
+                    pf.ApplyBasePreset();
+                    pf.liftHorizScale = horizScale;
+                    pf.Init(rd);
+                    pf.Input = new ProtoInput { aim = aim };
+                    return pf;
+                }
+
+                // 2-way 비교 (liftHorizScale=0.0):
+                // 왼쪽(파랑+주황): KO 상대 들기 & 운반
+                // 오른쪽(초록+빨강): 살아있는 상대가 들렸을 때 아래(밑에 사람) 조준해 펀치·킥 반격!
+                var lLift = Make("KO_Lifter", new Vector3(-2.45f, 0f, 0f), new Vector2(1f, 0f), new Color(0.28f, 0.65f, 0.95f), 0.0f);
+                var lTgt  = Make("KO_Target", new Vector3(-1.85f, 0f, 0f), new Vector2(-1f, 0f), new Color(0.95f, 0.60f, 0.25f), 0.0f);
+                lLift.Opponent = lTgt; lTgt.Opponent = lLift;
+                lTgt.ForceKO();
+
+                var rLift = Make("Live_Lifter", new Vector3(1.85f, 0f, 0f), new Vector2(1f, 0f), new Color(0.30f, 0.85f, 0.55f), 0.0f);
+                var rTgt  = Make("Live_Struggler", new Vector3(2.45f, 0f, 0f), new Vector2(-1f, 0f), new Color(0.95f, 0.30f, 0.30f), 0.0f);
+                rLift.Opponent = rTgt; rTgt.Opponent = rLift;
+
+                var cam = new GameObject("Cam").AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.12f, 0.13f, 0.16f);
+                cam.fieldOfView = 38f;
+                cam.transform.position = new Vector3(0f, 2.2f, -8.8f);
+                cam.transform.LookAt(new Vector3(0f, 1.0f, 0f));
+                const int W = 1280, H = 540;
+                var rt = new RenderTexture(W, H, 24) { antiAliasing = 4 };
+                cam.targetTexture = rt;
+                var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
+
+                int steps = Mathf.RoundToInt(seconds / Dt), frame = 0;
+                var log = new System.Text.StringBuilder();
+                for (int s = 0; s < steps; s++)
+                {
+                    float t = s * Dt;
+                    // 왼쪽: KO 상대 주워 올려 앞으로 운반
+                    Vector2 lMove = t < 0.7f ? new Vector2(0.8f, 0f) : (t >= 2.0f ? new Vector2(0f, -0.55f) : Vector2.zero);
+                    bool lRaise = lLift.GripCount >= 1 && t >= 0.8f;
+                    lLift.Input = new ProtoInput { move = lMove, aim = new Vector2(1f, 0f), pitch = t < 0.8f ? -0.35f : 0.35f, handL = true, handR = true, raise = lRaise };
+                    lTgt.Input = new ProtoInput();
+
+                    // 오른쪽: 살아있는 상대 들기 -> 빨강이 밑에 사람 방향(아래쪽 pitch=-0.6)으로 펀치·킥 반격!
+                    Vector2 rMove = t < 0.7f ? new Vector2(0.8f, 0f) : (t >= 2.0f ? new Vector2(0f, -0.55f) : Vector2.zero);
+                    bool rRaise = rLift.GripCount >= 1 && t >= 0.8f;
+                    rLift.Input = new ProtoInput { move = rMove, aim = new Vector2(1f, 0f), pitch = t < 0.8f ? 0.15f : 0.35f, handL = true, handR = true, raise = rRaise };
+
+                    Vector3 toLift = rLift.Body[Part.Head].position - rTgt.Body[Part.Hips].position;
+                    Vector2 aimDown = new Vector2(toLift.x, toLift.z);
+                    if (aimDown.sqrMagnitude < 1e-4f) aimDown = new Vector2(-1f, 0f);
+                    if (t >= 0.9f && rLift.GripCount > 0)
+                    {
+                        rTgt.Input = new ProtoInput
+                        {
+                            move = new Vector2(Mathf.Cos(t * 7f), Mathf.Sin(t * 7f)),
+                            aim = aimDown.normalized,
+                            pitch = -0.6f,
+                            handL = (s % 28) < 5,
+                            handR = ((s + 14) % 28) < 5,
+                            kick = (s % 45) < 6,
+                        };
+                    }
+                    else
+                    {
+                        rTgt.Input = new ProtoInput { aim = aimDown.normalized };
+                    }
+
+                    lLift.Step(Dt); lTgt.Step(Dt); rLift.Step(Dt); rTgt.Step(Dt);
+                    Physics.Simulate(Dt);
+
+                    if (s % 4 == 0)
+                    {
+                        RagdollSkin.UpdateAll();
+                        cam.Render();
+                        RenderTexture.active = rt;
+                        tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+                        tex.Apply();
+                        File.WriteAllBytes(Path.Combine(outDir, $"f{frame:D4}.png"), tex.EncodeToPNG());
+                        frame++;
+                    }
+                    if (s % 50 == 0)
+                    {
+                        log.Append($"\n t={t:F2}  KO[g={lLift.GripCount} tilt={lLift.Tilt:F0} y={lTgt.Com().y:F2}]"
+                                 + $"  Live[g={rLift.GripCount} tilt={rLift.Tilt:F0} ko={(rLift.State == BodyState.KO ? 1 : 0)} punches={rTgt.PunchCount} hits={rLift.CleanHitsTaken} y={rTgt.Com().y:F2}]");
+                    }
+                }
+                RenderTexture.active = null;
+                Debug.Log($"[LiftStruggle] frames={frame} dir={outDir}{log}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[LiftStruggle] EXCEPTION " + e);
+            }
+            finally
+            {
+                Physics.simulationMode = prevMode;
+            }
+        }
     }
 }

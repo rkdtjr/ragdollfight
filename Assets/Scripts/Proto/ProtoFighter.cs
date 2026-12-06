@@ -89,11 +89,12 @@ namespace RagdollFight.Proto
         public float liftMaxG = 2.5f;
         public float liftHeight = 2.0f, liftForward = 0.25f, liftMinAhead = 0.15f;
         public float liftKp = 70f, liftKd = 14f;
+        public float liftHorizScale = 0.0f;
         public float staminaDrainPerHand = 0.07f;
         public float staminaRegen = 0.35f, staminaRegenDelay = 0.5f, regrabThreshold = 0.3f;
 
         [Header("뉴턴 법선 충돌 · KO")]
-        public float koMinRelSpeed = 3.6f, koImpulseMin = 0.35f, koImpulseScale = 5.0f;
+        public float koMinRelSpeed = 3.6f, koImpulseMin = 0.35f, koImpulseScale = 10.0f;
         public float concussionDecay = 0.05f;
         public float koBaseTime = 5.0f, koPerCount = 1.5f, koMaxTime = 9.0f;
         public float protectTime = 3.0f;
@@ -235,7 +236,8 @@ namespace RagdollFight.Proto
         float legScale = 1f;
         Vector3 facing = Vector3.forward;
         Vector3 stepVelPrev, fHPrev, vComPrev, gaitFh;
-        float walkSpeed01, walkPhase, gaitSway, stateTimer, fallTimer, downTimer, protectTimer, regenTimer, jumpAirTimer, diveTimer, liftLoadPrev;
+        float walkSpeed01, walkPhase, gaitSway, stateTimer, fallTimer, downTimer, protectTimer, regenTimer, jumpAirTimer, diveTimer, liftLoadPrev, carriedMassPrev;
+        Vector3 carriedComPrev;
         float lastStruckTime = -99f, lastBodyContactTime = -99f;
         readonly float[] partGroundTime = { -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f };
         readonly Vector3[] partVelPrev = new Vector3[Ragdoll.PartCount];
@@ -391,7 +393,8 @@ namespace RagdollFight.Proto
             {
                 float targetH = Body.RestHipHeight - crouchDepth * crouch;
                 float acc = Mathf.Clamp(g + hoverSpring * (targetH - hipH) - hoverDamper * vCom.y, 0f, capG * g);
-                SupportN = acc * M + liftLoadPrev * Mathf.Max(feetFactor, GetUpWeight);
+                float ownSupportN = acc * M;
+                SupportN = ownSupportN + liftLoadPrev * Mathf.Max(feetFactor, GetUpWeight);
                 GaitActive = gaitMode && control && feetN > 0;
                 if (GaitActive)
                 {
@@ -452,11 +455,16 @@ namespace RagdollFight.Proto
                 float sEff = LimbsOnGround ? Mathf.Clamp(half, limbSupportMin, limbSupportMax) : supportHalfWidth;
                 if (feetN > 0) sEff = Mathf.Max(sEff, supportHalfWidth);
                 SupportHalfWidthNow = sEff;
-                Vector3 off = com - center; off.y = 0f;
+                // 합성 질량중심(본인 + 들고 있는 대상)으로 지지영역 이탈(균형 붕괴) 계산
+                Vector3 balanceCom = carriedMassPrev > 1e-3f
+                    ? (com * M + carriedComPrev * carriedMassPrev) / (M + carriedMassPrev)
+                    : com;
+                Vector3 off = balanceCom - center; off.y = 0f;
                 float fade = Mathf.Clamp01(1f - (off.magnitude - sEff) / sEff);
                 float pushW = Mathf.Max(GetUpWeight, 1f - fade);
-                float tiltCap = SupportN * Mathf.Max(sEff * fade, getUpLever * pushW) * uprightCapScale;
-                float yawCap = mu * SupportN * yawRadius;
+                // 상대를 든다고 내 발목·골반 균형 토크 상한이 공짜로 2배가 되지 않도록 ownSupportN 사용
+                float tiltCap = ownSupportN * Mathf.Max(sEff * fade, getUpLever * pushW) * uprightCapScale;
+                float yawCap = mu * ownSupportN * yawRadius;
                 TiltSaturation = tiltCap > 1e-3f ? tauTilt.magnitude / tiltCap : 99f;
                 hips.AddTorque(Vector3.ClampMagnitude(tauTilt, tiltCap) + Vector3.ClampMagnitude(tauYaw, yawCap), ForceMode.Force);
             }
@@ -733,15 +741,19 @@ namespace RagdollFight.Proto
         void UpdateLift(bool wantLift)
         {
             liftLoadPrev = 0f;
+            carriedMassPrev = 0f;
+            carriedComPrev = Vector3.zero;
             IsLifting = false;
             if (!enableLiftAssist || !wantLift || Exhausted) return;
             float g = -Physics.gravity.y;
             float M = Body.TotalMass;
+            Vector3 com = Com();
             Vector3 fc = FeetCenter();
             Vector3 target = fc + Vector3.up * liftHeight + facing * liftForward;
             Vector3 meVel = ComVelocity();
             bool meFree = !FeetGrounded && !LimbsOnGround;
             Vector3 Fme = Vector3.zero;
+            ProtoFighter countedOther = null;
             foreach (var h in hands)
             {
                 if (h.grip == null) continue;
@@ -759,6 +771,9 @@ namespace RagdollFight.Proto
 
                 Vector3 r = objPos - fc;
                 Vector3 aRel = (target - r - fc) * liftKp - (objVel - meVel) * liftKd;
+                // 수직 들기 힘은 유지하되 수평 자석 고정은 제거해, 위에서 발광할 때 자연스럽게 출렁이게 둔다
+                aRel.x *= liftHorizScale;
+                aRel.z *= liftHorizScale;
                 aRel += Vector3.up * g * ((objFree ? 1f : 0f) - (meFree ? 1f : 0f));
                 Vector3 F = aRel * muM;
                 float ahead = Vector3.Dot(new Vector3(r.x, 0f, r.z), facing);
@@ -769,6 +784,12 @@ namespace RagdollFight.Proto
                 if (other != null) foreach (var rb in other.Body.bodies) rb.AddForce(F * (rb.mass / mO), ForceMode.Force);
                 else if (h.gripTarget != null) h.gripTarget.AddForce(F, ForceMode.Force);
                 Fme -= F;
+                if (other != null && other != countedOther)
+                {
+                    carriedComPrev = (carriedComPrev * carriedMassPrev + objPos * mO) / (carriedMassPrev + mO);
+                    carriedMassPrev += mO;
+                    countedOther = other;
+                }
                 IsLifting = true;
             }
             if (!IsLifting) return;

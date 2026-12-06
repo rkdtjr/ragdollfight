@@ -17,7 +17,9 @@ import torch.nn.functional as F
 from torch.distributions import Categorical
 from torch.utils.tensorboard import SummaryWriter
 
-ACTION_BRANCHES = [9, 2, 3, 3, 3, 2]
+ACTION_BRANCHES_BASE = [9, 2, 3, 3, 3, 2]
+ACTION_BRANCHES_MOVES = [9, 2, 3, 3, 3, 2, 2, 2, 2]  # + jump, kick, headbutt
+ACTION_BRANCHES = ACTION_BRANCHES_BASE
 OBS_DIM = 49
 
 
@@ -516,14 +518,21 @@ def make_backbone(backbone_name: str, obs_dim=OBS_DIM, d_model=256):
 
 
 class ProtoActorCritic(nn.Module):
-    def __init__(self, backbone_name: str, obs_dim=OBS_DIM, d_model=256, separate_critic=False):
+    def __init__(self, backbone_name: str, obs_dim=OBS_DIM, d_model=256, separate_critic=False, action_branches=None, moves_init_bias=-2.5):
         super().__init__()
         self.backbone_name = backbone_name
         self.separate_critic = separate_critic
+        self.action_branches = list(action_branches) if action_branches is not None else list(ACTION_BRANCHES_BASE)
         self.backbone = make_backbone(backbone_name, obs_dim, d_model)
         self.critic_backbone = make_backbone(backbone_name, obs_dim, d_model) if separate_critic else None
         self.is_recurrent = bool(getattr(self.backbone, "is_recurrent", False))
-        self.actor = ortho_init(nn.Linear(d_model, sum(ACTION_BRANCHES)), gain=0.01)
+        self.actor = ortho_init(nn.Linear(d_model, sum(self.action_branches)), gain=0.01)
+        if len(self.action_branches) > 6 and moves_init_bias != 0.0:
+            with torch.no_grad():
+                offset = sum(self.action_branches[:6])
+                for b in self.action_branches[6:]:
+                    self.actor.bias[offset + 1] = float(moves_init_bias)
+                    offset += b
         self.critic = ortho_init(nn.Linear(d_model, 1), gain=1.0)
 
     def init_state(self, batch, device):
@@ -552,7 +561,7 @@ class ProtoActorCritic(nn.Module):
             next_state = torch.cat([a_next, c_next], dim=1)
         logits = self.actor(feat)
         value = self.critic(c_feat).squeeze(-1)
-        splits = torch.split(logits, ACTION_BRANCHES, dim=-1)
+        splits = torch.split(logits, self.action_branches, dim=-1)
         acts, logps = [], []
         for sp in splits:
             dist = Categorical(logits=sp)
@@ -566,7 +575,7 @@ class ProtoActorCritic(nn.Module):
         c_feat = self.critic_backbone.forward_flat(obs) if self.separate_critic else feat
         logits = self.actor(feat)
         values = self.critic(c_feat).squeeze(-1)
-        splits = torch.split(logits, ACTION_BRANCHES, dim=-1)
+        splits = torch.split(logits, self.action_branches, dim=-1)
         logps, ents = [], []
         for k, sp in enumerate(splits):
             dist = Categorical(logits=sp)
@@ -584,7 +593,7 @@ class ProtoActorCritic(nn.Module):
             c_feat = self.critic_backbone.forward_seq(obs_seq, dones_seq, init_state[:, half:])
         logits = self.actor(feat)
         values = self.critic(c_feat).squeeze(-1)
-        splits = torch.split(logits, ACTION_BRANCHES, dim=-1)
+        splits = torch.split(logits, self.action_branches, dim=-1)
         logps, ents = [], []
         for k, sp in enumerate(splits):
             dist = Categorical(logits=sp)
@@ -705,6 +714,9 @@ def main():
     ap.add_argument("--wallCur", type=int, default=1)
     ap.add_argument("--goalObs", type=int, default=0)
     ap.add_argument("--pbrs", type=int, default=0)
+    ap.add_argument("--moves", type=int, default=0, help="1: enable jump/kick/headbutt (9 discrete branches)")
+    ap.add_argument("--moves-init-bias", type=float, default=-2.5,
+                    help="Initial logit bias for jump/kick/headbutt ON action (prevents 50%x20Hz self-KO spam)")
     ap.add_argument("--max-steps", type=int, default=1000000)
     ap.add_argument("--buffer-size", type=int, default=20480)
     ap.add_argument("--batch-size", type=int, default=2048)
@@ -742,10 +754,16 @@ def main():
     os.makedirs(run_dir, exist_ok=True)
     writer = SummaryWriter(log_dir=run_dir)
 
-    model = ProtoActorCritic(args.backbone, OBS_DIM, args.d_model, separate_critic=bool(args.separate_critic)).to(device)
+    action_branches = ACTION_BRANCHES_MOVES if args.moves else ACTION_BRANCHES_BASE
+    model = ProtoActorCritic(
+        args.backbone, OBS_DIM, args.d_model,
+        separate_critic=bool(args.separate_critic),
+        action_branches=action_branches,
+        moves_init_bias=args.moves_init_bias,
+    ).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     upd_mode = "seq-BPTT" if model.is_recurrent else "flat-IID"
-    print(f"[CustomPPO] run={args.run_id} backbone={args.backbone} ({upd_mode}) sepCritic={args.separate_critic} wallMode={args.wall_mode} betaSched={args.beta_schedule} params={n_params/1e6:.2f}M ({n_params*4/1e6:.1f}MB) wallCur={args.wallCur} goalObs={args.goalObs} pbrs={args.pbrs} device={device}", flush=True)
+    print(f"[CustomPPO] run={args.run_id} backbone={args.backbone} ({upd_mode}) sepCritic={args.separate_critic} wallMode={args.wall_mode} betaSched={args.beta_schedule} params={n_params/1e6:.2f}M ({n_params*4/1e6:.1f}MB) wallCur={args.wallCur} goalObs={args.goalObs} pbrs={args.pbrs} moves={args.moves} device={device}", flush=True)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, eps=1e-5)
     obs_rms = RunningMeanStd((OBS_DIM,))
 
@@ -753,6 +771,7 @@ def main():
         "-arenas", str(args.arenas), "-stage", "rooftop",
         "-shaping", "0", "-pbrs", str(args.pbrs),
         "-wallCur", str(args.wallCur), "-goalObs", str(args.goalObs),
+        "-moves", str(args.moves),
         "-mutualFall", "-0.5", "-selfplay", "0",
     ]
 
@@ -807,6 +826,8 @@ def main():
             "separate_critic": bool(args.separate_critic),
             "d_model": args.d_model,
             "goalObs": args.goalObs,
+            "moves": bool(args.moves),
+            "action_branches": action_branches,
             "model": model.state_dict(),
             "obs_rms": obs_rms.state_dict(),
             "steps": global_steps,
@@ -1031,6 +1052,14 @@ def main():
                         writer.add_scalar("Policy/Entropy", ent_sum / n_mb, global_steps)
                         writer.add_scalar("Policy/Beta", cur_beta, global_steps)
                         writer.add_scalar("Policy/Learning Rate", args.lr * frac, global_steps)
+                        # Log action usage rates (especially useful for -moves 1)
+                        writer.add_scalar("Action/PunchRate", ((T_act[..., 3] == 1) | (T_act[..., 4] == 1)).float().mean().item(), global_steps)
+                        writer.add_scalar("Action/GrabRate", ((T_act[..., 3] == 2) | (T_act[..., 4] == 2)).float().mean().item(), global_steps)
+                        writer.add_scalar("Action/RaiseRate", (T_act[..., 5] == 1).float().mean().item(), global_steps)
+                        if args.moves:
+                            writer.add_scalar("Action/JumpRate", (T_act[..., 6] == 1).float().mean().item(), global_steps)
+                            writer.add_scalar("Action/KickRate", (T_act[..., 7] == 1).float().mean().item(), global_steps)
+                            writer.add_scalar("Action/HeadbuttRate", (T_act[..., 8] == 1).float().mean().item(), global_steps)
                 else:
                     # Compute per-slot GAE and slice into fixed seq_len chunks for recurrent models
                     seq_obs, seq_act, seq_logp, seq_adv, seq_ret, seq_val, seq_done, seq_st, seq_mask = [], [], [], [], [], [], [], [], []
@@ -1056,7 +1085,7 @@ def main():
                             if clen < 4:
                                 continue
                             o = np.zeros((S, OBS_DIM), dtype=np.float32)
-                            a = np.zeros((S, len(ACTION_BRANCHES)), dtype=np.int64)
+                            a = np.zeros((S, len(action_branches)), dtype=np.int64)
                             lp = np.zeros((S,), dtype=np.float32)
                             av = np.zeros((S,), dtype=np.float32)
                             rt = np.zeros((S,), dtype=np.float32)
@@ -1127,6 +1156,14 @@ def main():
                         writer.add_scalar("Policy/Entropy", ent_sum / n_mb, global_steps)
                         writer.add_scalar("Policy/Beta", cur_beta, global_steps)
                         writer.add_scalar("Policy/Learning Rate", args.lr * frac, global_steps)
+                        # Log action usage rates (especially useful for -moves 1)
+                        writer.add_scalar("Action/PunchRate", ((T_act[..., 3] == 1) | (T_act[..., 4] == 1)).float().mean().item(), global_steps)
+                        writer.add_scalar("Action/GrabRate", ((T_act[..., 3] == 2) | (T_act[..., 4] == 2)).float().mean().item(), global_steps)
+                        writer.add_scalar("Action/RaiseRate", (T_act[..., 5] == 1).float().mean().item(), global_steps)
+                        if args.moves:
+                            writer.add_scalar("Action/JumpRate", (T_act[..., 6] == 1).float().mean().item(), global_steps)
+                            writer.add_scalar("Action/KickRate", (T_act[..., 7] == 1).float().mean().item(), global_steps)
+                            writer.add_scalar("Action/HeadbuttRate", (T_act[..., 8] == 1).float().mean().item(), global_steps)
 
             # Receive next worker observations
             for w, c in enumerate(conns):

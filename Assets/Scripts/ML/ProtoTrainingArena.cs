@@ -14,14 +14,14 @@ namespace RagdollFight
     {
         public float arenaRadius = 3.5f;
         public bool rooftop;
-        public const float RoofHX = 3f, RoofHZ = 2.5f;
+        public const float RoofHX = 4.2f, RoofHZ = 3.5f;
         public const float RoofWallH = 0.35f, RoofWallT = 0.25f, RoofRailH = 1.0f;
         public float CurrentWallScale { get; private set; } = 1f;
         public float roundTime = 30f;
         public float suddenDeathTime = 12f;
         public float suddenDeathMinRadius = 1.2f;
         public float fallHeight = -1.5f;
-        public float spawnDistance = 1.5f;
+        public float spawnDistance = 2.0f;
 
         public float winReward = 1f;
         public float mutualFallReward = -0.5f;

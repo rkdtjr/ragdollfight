@@ -287,7 +287,7 @@ namespace RagdollFight.Proto
         {
             bool edge = pressed && !h.prev;
             h.prev = pressed;
-            if (edge)
+            if (edge && h.phase != HandPhase.Windup && h.phase != HandPhase.Strike)
             {
                 h.phase = HandPhase.Windup;
                 h.t = 0f;

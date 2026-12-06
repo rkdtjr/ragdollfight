@@ -33,26 +33,30 @@ class TorchPolicy:
     def __init__(self, path, det):
         import torch
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from ppo_custom import ProtoActorCritic, RunningMeanStd, OBS_DIM
+        from ppo_custom import ProtoActorCritic, RunningMeanStd, OBS_DIM, ACTION_BRANCHES_BASE, ACTION_BRANCHES_MOVES
         self.torch = torch
         self.det = det
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         ckpt = torch.load(path, map_location=self.device, weights_only=False)
         saved_args = ckpt.get("args", {})
         backbone = ckpt.get("backbone", saved_args.get("backbone", "mlp"))
-        d_model = int(saved_args.get("d_model", 256))
+        d_model = int(saved_args.get("d_model", ckpt.get("d_model", 256)))
         sep_critic = bool(
             ckpt.get("separate_critic", saved_args.get("separate_critic", False))
             or any(k.startswith("critic_backbone.") for k in ckpt["model"])
         )
-        self.model = ProtoActorCritic(backbone, OBS_DIM, d_model, separate_critic=sep_critic).to(self.device)
+        self.uses_moves = bool(ckpt.get("moves", False))
+        act_branches = ckpt.get("action_branches", ACTION_BRANCHES_MOVES if self.uses_moves else ACTION_BRANCHES_BASE)
+        self.model = ProtoActorCritic(
+            backbone, OBS_DIM, d_model, separate_critic=sep_critic, action_branches=act_branches
+        ).to(self.device)
         self.model.load_state_dict(ckpt["model"])
         self.model.eval()
         self.obs_rms = RunningMeanStd((OBS_DIM,))
         if "obs_rms" in ckpt:
             self.obs_rms.load_state_dict(ckpt["obs_rms"])
         self.state = None
-        print(f"[RecordRL] Loaded Torch checkpoint: backbone={backbone} d_model={d_model} sepCritic={sep_critic} device={self.device}")
+        print(f"[RecordRL] Loaded Torch checkpoint: backbone={backbone} d_model={d_model} sepCritic={sep_critic} moves={self.uses_moves} device={self.device}")
 
     def reset(self):
         self.state = None
@@ -76,6 +80,7 @@ def main():
     ap.add_argument("--episodes", type=int, default=5)
     ap.add_argument("--bot", default="mix", help="Fsm|Spam|Grab|Random|mix")
     ap.add_argument("--goalObs", type=int, default=0)
+    ap.add_argument("--moves", type=int, default=-1, help="-1: auto from .pt checkpoint (0 for .onnx)")
     ap.add_argument("--port", type=int, default=5095)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--det", action="store_true", help="use deterministic actions")
@@ -87,12 +92,13 @@ def main():
     os.makedirs(rec_dir, exist_ok=True)
 
     policy = TorchPolicy(args.model, args.det) if args.model.endswith(".pt") else OnnxPolicy(args.model, args.det)
+    uses_moves = (1 if getattr(policy, "uses_moves", False) else 0) if args.moves < 0 else args.moves
 
     eng_ch = EngineConfigurationChannel()
     extra = [
         "-arenas", "1", "-stage", "rooftop",
         "-shaping", "0", "-pbrs", "0", "-wallCur", "0",
-        "-goalObs", str(args.goalObs), "-mutualFall", "-0.5", "-selfplay", "0",
+        "-goalObs", str(args.goalObs), "-moves", str(uses_moves), "-mutualFall", "-0.5", "-selfplay", "0",
         "-skin", "1", "-recordDir", rec_dir, "-recordFrames", "10000",
     ]
     if args.bot.lower() != "mix":
