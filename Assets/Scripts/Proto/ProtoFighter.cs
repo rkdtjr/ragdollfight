@@ -301,8 +301,10 @@ namespace RagdollFight.Proto
         public float spineDamperScale = 1f, headStrength = 1f, headDamperScale = 1f;
         [Tooltip("피격 경직(출렁임): 유효 타격 시 이 시간(s) 동안 허리·목 근력과 골반 직립 감쇠가 순간적으로 낮아져 상체가 접혔다 복원됨")]
         public float hitFlinchTime = 0f, hitFlinchSpineScale = 0.25f, hitFlinchKdScale = 0.4f;
-        [Tooltip("유효 타격 순간 작용·반작용 충격량 (N·s, 맞은 부위 +J / 공격자 가슴 -J로 운동량 보존) · 상체 꺾임 각충격량 (N·m·s)")]
+        [Tooltip("유효 타격 순간 작용·반작용 충격량 (N·s, 맞은 부위 + 전신 분배 +J / 공격자 -J로 운동량 보존) · 상체 꺾임 각충격량 (N·m·s)")]
         public float hitPopImpulse = 0f, hitPopTorque = 0f;
+        [Tooltip("hitPopImpulse 중 맞은 부위 국소 비중 (나머지는 전신 질량 비례 밀림). 1 = 전부 맞은 부위, 0.45 = 밀림+국소반동 균형")]
+        public float hitPopLocalRatio = 0.45f;
 
         [Header("점프 · 발차기 · 박치기")]
         public bool enableMoves = true;
@@ -383,8 +385,8 @@ namespace RagdollFight.Proto
             uprightCapScale = 4f; uprightKp = 2800f; uprightKd = 180f;
             spineStrength = 2.8f; spineDamperScale = 0.8f;
             headStrength = 1.0f; headDamperScale = 0.7f;
-            hitFlinchTime = 0.09f; hitFlinchSpineScale = 0.6f; hitFlinchKdScale = 0.5f;
-            hitPopImpulse = 18f; hitPopTorque = 14f;
+            hitFlinchTime = 0.09f; hitFlinchSpineScale = 0.75f; hitFlinchKdScale = 0.55f;
+            hitPopImpulse = 18f; hitPopTorque = 0f; hitPopLocalRatio = 0.45f;
             koImpulseScale = 26f;
             staminaDrainPerHand = 0.07f; koBaseTime = 5.0f; koMaxTime = 9.0f;
         }
@@ -1462,9 +1464,21 @@ namespace RagdollFight.Proto
             if (popJ > 0f && h.part >= 0 && h.part < Body.bodies.Length && Body.bodies[h.part] != null)
             {
                 Vector3 J = dir * (popJ * scale);
-                Body.bodies[h.part].AddForce(J, ForceMode.Impulse);
+                float loc = Mathf.Clamp01(hitPopLocalRatio);
+                if (loc > 0f) Body.bodies[h.part].AddForce(J * loc, ForceMode.Impulse);
+                if (loc < 1f)
+                {
+                    float invM = 1f / Body.TotalMass;
+                    Vector3 Jb = J * (1f - loc);
+                    foreach (var rb in Body.bodies) rb.AddForce(Jb * (rb.mass * invM), ForceMode.Impulse);
+                }
                 if (h.attacker != null && h.attacker.Body != null)
-                    h.attacker.Body[Part.Chest].AddForce(-J, ForceMode.Impulse);
+                {
+                    var ab = h.attacker.Body;
+                    float invMa = 1f / ab.TotalMass;
+                    ab[Part.Chest].AddForce(-J * 0.5f, ForceMode.Impulse);
+                    foreach (var rb in ab.bodies) rb.AddForce(-J * (0.5f * rb.mass * invMa), ForceMode.Impulse);
+                }
             }
             if (popT > 0f)
             {
