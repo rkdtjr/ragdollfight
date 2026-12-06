@@ -1129,7 +1129,6 @@ namespace RagdollFight.EditorTools
                 var a = MakeProto(root, new Vector3(0f, 0.02f, -0.55f), Quaternion.identity);
                 var b = MakeProto(root, new Vector3(0f, 0.02f, 0f), Quaternion.Euler(0f, 180f, 0f));
                 a.proto.Opponent = b.proto; b.proto.Opponent = a.proto;
-                b.proto.noPunchWhileDown = suppress;
                 a.SetInput(Vector2.zero, new Vector2(0f, 1f), 0f, false, false);
                 b.SetInput(Vector2.zero, new Vector2(0f, -1f), 0f, false, false);
                 Sim(200, a, b);

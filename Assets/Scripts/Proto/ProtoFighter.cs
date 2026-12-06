@@ -130,35 +130,28 @@ namespace RagdollFight.Proto
         public float liftStaminaDrain = 0.1f;
         [Tooltip("들기 추가 스태미나 소모 (liftStaminaDrain). 기본 끔: 잡기 손별 소모만 적용, 들기·걷기 자체는 소모 없음")]
         public bool staminaWhileLifting = false;
-        [Tooltip("끌기 중 잡은 쪽을 살짝 들어 바닥 마찰을 줄이는 힘 (손당 내 체중 배수, 반작용은 내 다리가 받침). 0 = 없음")]
-        public float dragUnweightG = 0.35f;
 
 
         [Header("잡기")]
-        public float grabRadius = 0.12f;
-        public float grabMaxRelSpeed = 2.0f;
+        public float grabRadius = 0.16f;
         [Tooltip("잡기 유지 시 손끝에서 이 거리 안의 상대 몸 최근접점으로 팔을 끌어당김 (Gang Beasts 'attraction distances')")]
         public float grabAttractDist = 0.35f;
         public float gripBreakForce = 1500f;
 
-        [Header("스태미나 (잡기·팔 힘 한정)")]
-        public float staminaDrainPerHand = 0.125f;
-        public float punchStaminaCost = 0.04f;
+        [Header("스태미나 (잡는 힘 전용)")]
+        public float staminaDrainPerHand = 0.07f;
         public float staminaRegen = 0.35f;
         public float staminaRegenDelay = 0.5f;
         public float regrabThreshold = 0.3f;
-        public float exhaustedArmScale = 0.5f;
 
         [Header("KO")]
-        [Tooltip("머리 충격 = 머리 질량 × 한 스텝 속도 변화 (N·s). Collision.impulse는 speculative contact에서 0으로 나와 쓰지 않음")]
-        public float koImpulseMin = 0.4f;
-        [Tooltip("상대를 잡고 있는 동안 받는 피해 배율 (잡기 = 무방비). 1 = 없음")]
-        public float gripHitMult = 3f;
-        [Tooltip("한 대 누적 = (충격량 − koImpulseMin) / 이값. 10 = 보통 펀치(3.2 N·s) 한 대에 0.28, 측정 7~9대에 KO (Gang Beasts 플레이어 보고 '센 머리 펀치 연속 10대' 참고)")]
-        public float koImpulseScale = 15f;
+        [Tooltip("충격 = 접촉 스텝의 부위 속도 변화량 Δv (m/s). 상대 충돌 속도가 koMinRelSpeed 이상이고 Δv > koImpulseMin일 때 피해")]
+        public float koMinRelSpeed = 3.0f, koImpulseMin = 0.45f;
+        [Tooltip("한 대 누적 = (Δv − koImpulseMin) / 이값")]
+        public float koImpulseScale = 6f;
         public float concussionDecay = 0.05f;
-        [Tooltip("KO 시간 = 기본 + 횟수당 추가 (상한). 첫 KO는 몇 초, 반복될수록 길게 (플레이어 보고 참고)")]
-        public float koBaseTime = 3.0f, koPerCount = 1.5f, koMaxTime = 8.0f;
+        [Tooltip("KO 시간 = 기본 + 횟수당 추가 (상한)")]
+        public float koBaseTime = 5.0f, koPerCount = 1.5f, koMaxTime = 9.0f;
         public float protectTime = 3.0f;
         public float limpStrength = 0.05f;
 
@@ -217,7 +210,6 @@ namespace RagdollFight.Proto
 
         Vector3 facing = Vector3.forward;
         float punchLeanDeg, punchRollNow;
-        float hitFlinchTimer;
         Vector3 lungeVel, lungeVelPrev;
         readonly Vector3[] partVelPrev = new Vector3[Ragdoll.PartCount];
         readonly Vector3[] partDvPrev = new Vector3[Ragdoll.PartCount];
@@ -225,7 +217,7 @@ namespace RagdollFight.Proto
         readonly HeadHit[] pendingHits = new HeadHit[Ragdoll.PartCount];
         float walkSpeed01, whiffTimer;
         Vector3 whiffDir;
-        float walkPhase, stateTimer, fallTimer, downTimer, hitCooldown, protectTimer, regenTimer;
+        float walkPhase, stateTimer, fallTimer, downTimer, protectTimer, regenTimer;
         readonly float[] partGroundTime = { -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f, -99f };
         Vector3 fHPrev, vComPrev, fExtFilt, gripXFilt, gripFHFilt;
         /// <summary>Joint.currentForce 부호 (나에게 걸리는 힘 = −currentForce × 이 값). drag 테스트에서 외력 추정(fExt)과 방향 일치 확인: −1 = currentForce가 곧 내 팔에 걸리는 힘</summary>
@@ -259,12 +251,6 @@ namespace RagdollFight.Proto
         public float swingKp = 600f, swingKd = 40f, footPress = 0.25f;
         [Tooltip("gait 모드 발 마찰")]
         public float footFriction = 0.9f;
-        [Tooltip("이 이상 기울어(GetUpWeight) 있으면 gait 대신 이전 지지 방식 (짚고 일어나기)")]
-        public float gaitMaxGetUp = 0.05f;
-        [Tooltip("gait 모드에서 짚고 일어나는 중 (걸음 꺼짐) 이동 속도 배율: 숙인 채 달리는 자세에 갇히지 않게")]
-        public float getUpMoveScale = 0.3f;
-        [Tooltip("넘어져 있는 동안 (IsDown 또는 짚기 비중 > 0.3) 새 펀치를 시작하지 않음: 팔은 바닥 짚기")]
-        public bool noPunchWhileDown = true;
 
         [Header("동작 층 (자세 라이브러리)")]
         [Tooltip("true = 가드·뒤뚱 걷기·몸 싣는 펀치 자세 사용. false = 이전 자세 (팔 늘어뜨림)")]
@@ -297,25 +283,17 @@ namespace RagdollFight.Proto
         public float punchCommitLeanDeg = 6f, punchStepSpeed = 1.4f;
         [Tooltip("펀치 준비 때 뒤로 젖힘 (도) · 준비/타격 좌우 롤 기울기 (도)")]
         public float punchWindupLeanDeg = 0f, punchRollDeg = 0f;
-        [Tooltip("가슴(허리)·머리 관절 근력·감쇠 배율. 감쇠가 낮으면 타격·피격 때 상체가 탄성 있게 출렁임")]
+        [Tooltip("가슴(허리)·머리 관절 근력·감쇠 배율")]
         public float spineDamperScale = 1f, headStrength = 1f, headDamperScale = 1f;
-        [Tooltip("피격 경직(출렁임): 유효 타격 시 이 시간(s) 동안 허리·목 근력과 골반 직립 감쇠가 순간적으로 낮아져 상체가 접혔다 복원됨")]
-        public float hitFlinchTime = 0f, hitFlinchSpineScale = 0.25f, hitFlinchKdScale = 0.4f;
-        [Tooltip("유효 타격 순간 작용·반작용 충격량 (N·s, 맞은 부위 + 전신 분배 +J / 공격자 -J로 운동량 보존) · 상체 꺾임 각충격량 (N·m·s)")]
-        public float hitPopImpulse = 0f, hitPopTorque = 0f;
-        [Tooltip("hitPopImpulse 중 맞은 부위 국소 비중 (나머지는 전신 질량 비례 밀림). 1 = 전부 맞은 부위, 0.45 = 밀림+국소반동 균형")]
-        public float hitPopLocalRatio = 0.45f;
 
         [Header("점프 · 발차기 · 박치기")]
         public bool enableMoves = true;
-        public float jumpSpeed = 4.2f, jumpForwardBoost = 1.2f, jumpCooldown = 0.6f, jumpStaminaCost = 0.08f;
+        public float jumpSpeed = 4.2f, jumpForwardBoost = 1.2f, jumpCooldown = 0.6f;
         public float kickWindupTime = 0.10f, kickStrikeTime = 0.18f, kickRecoverTime = 0.18f;
-        public float kickCooldown = 0.70f, kickStaminaCost = 0.06f, kickStrength = 10f, kickCapScale = 3.5f;
-        public float kickPopImpulse = 26f, kickPopTorque = 16f, kickDamageScale = 0.75f;
+        public float kickCooldown = 0.70f, kickStrength = 10f, kickCapScale = 3.5f;
         public float headbuttStrikeTime = 0.28f, headbuttRecoverTime = 0.22f;
-        public float headbuttCooldown = 1.1f, headbuttStaminaCost = 0.10f;
+        public float headbuttCooldown = 1.1f;
         public float headbuttForwardDeg = 58f;
-        public float headbuttPopImpulse = 24f, headbuttPopTorque = 18f, headbuttDamageScale = 1.5f;
 
         enum MovePhase { Idle, Windup, Strike, Recover }
         float jumpCd, jumpAirTimer, diveTimer;
@@ -373,7 +351,7 @@ namespace RagdollFight.Proto
         public bool IsHandGripping(bool left) => hands[left ? 0 : 1]?.grip != null;
         public int GripCount => (hands[0].grip != null ? 1 : 0) + (hands[1].grip != null ? 1 : 0);
 
-        /// <summary>현재 기준 설정(BASE: FIRM_snappy + drag_v2) 적용. Init() 전에 호출</summary>
+        /// <summary>현재 기준 설정(순수 관절 구동 BASE) 적용. Init() 전에 호출</summary>
         public void ApplyBasePreset()
         {
             windupTime = 0.15f; strikeTime = 0.10f; recoverTime = 0.14f;
@@ -382,12 +360,10 @@ namespace RagdollFight.Proto
             hookUpDeg = 18f; punchTwistDeg = 58f; punchTwistBackDeg = 35f;
             punchWindupLeanDeg = 8f; punchCommitLeanDeg = 16f; punchRollDeg = 14f;
             breatheDeg = 0f; leanGain = 0f; enableGripLean = false;
-            uprightCapScale = 4f; uprightKp = 2800f; uprightKd = 180f;
-            spineStrength = 2.8f; spineDamperScale = 0.8f;
-            headStrength = 1.0f; headDamperScale = 0.7f;
-            hitFlinchTime = 0.09f; hitFlinchSpineScale = 0.75f; hitFlinchKdScale = 0.55f;
-            hitPopImpulse = 18f; hitPopTorque = 0f; hitPopLocalRatio = 0.45f;
-            koImpulseScale = 26f;
+            uprightCapScale = 4f; uprightKp = 2200f; uprightKd = 150f;
+            spineStrength = 2.0f; spineDamperScale = 0.65f;
+            headStrength = 0.85f; headDamperScale = 0.55f;
+            koMinRelSpeed = 3.0f; koImpulseMin = 0.45f; koImpulseScale = 6f;
             staminaDrainPerHand = 0.07f; koBaseTime = 5.0f; koMaxTime = 9.0f;
         }
         public bool IsGripping(ProtoFighter f)
@@ -751,15 +727,12 @@ namespace RagdollFight.Proto
         {
             SimTime += dt;
             ResolveContacts(true);
-            if (hitCooldown > 0f) hitCooldown -= dt;
             if (protectTimer > 0f) protectTimer -= dt;
-            if (hitFlinchTimer > 0f) hitFlinchTimer = Mathf.Max(0f, hitFlinchTimer - dt);
             if (jumpCd > 0f) jumpCd = Mathf.Max(0f, jumpCd - dt);
             if (jumpAirTimer > 0f) jumpAirTimer = Mathf.Max(0f, jumpAirTimer - dt);
             if (diveTimer > 0f) diveTimer = Mathf.Max(0f, diveTimer - dt);
             if (kickCd > 0f) kickCd = Mathf.Max(0f, kickCd - dt);
             if (headbuttCd > 0f) headbuttCd = Mathf.Max(0f, headbuttCd - dt);
-            float flinch01 = hitFlinchTime > 1e-4f ? Mathf.Clamp01(hitFlinchTimer / hitFlinchTime) : 0f;
             Concussion = Mathf.Max(0f, Concussion - concussionDecay * dt);
 
             UpdateBodyState(dt);
@@ -801,21 +774,16 @@ namespace RagdollFight.Proto
             bool hipRay = Physics.Raycast(hips.position, Vector3.down, out var hit, Body.RestHipHeight + 0.35f,
                 ~(1 << Ragdoll.FighterLayer), QueryTriggerInteraction.Ignore);
             float hipH = hipRay ? hit.distance : Body.RestHipHeight + 0.35f;
-            // 발 지지력: 기울수록 다리가 수직으로 못 밈. 발 외 부위: 손·무릎으로 미는 만큼 (상한 낮음)
-            // 기울기는 골반 기준 (가슴은 웅크림·펀치 숙임으로 의도적으로 기울어지므로)
-            float hipTilt = HipTilt;
-            float feetFactor = feetN > 0 ? 1f - Mathf.InverseLerp(supportFadeStartDeg, supportFadeEndDeg, hipTilt) : 0f;
-            // 기울수록 발 대신 손·무릎·몸통으로 바닥을 짚고 미는 비중이 커짐 (발 지지 감소와 대칭, 모드 전환 없음)
-            GetUpWeight = ko || !(FeetGrounded || LimbsOnGround) ? 0f : Mathf.InverseLerp(supportFadeStartDeg, supportFadeEndDeg, hipTilt);
-            float capG = ko ? 0f : Mathf.Max(maxSupportG * feetFactor, limbSupportG * GetUpWeight);
+            // KO가 아니면 발 접지 시 항상 완전한 지지력·직립 유지 (기울기로 지지력을 깎거나 눕히지 않음)
+            // 발이 떠 있고 몸/팔만 바닥에 닿은 경우(KO 기상 직후 등)에만 바닥 지지로 일어섬
+            float feetFactor = feetN > 0 ? 1f : 0f;
+            GetUpWeight = !ko && feetN == 0 && LimbsOnGround ? 1f : 0f;
+            float capG = ko ? 0f : feetN > 0 ? maxSupportG : (LimbsOnGround ? limbSupportG : 0f);
             Grounded = hipRay && capG > 0f;
 
-            // 자세: 낮을수록 웅크림 (일어날 때 다리를 몸 아래로), 입력 웅크리기는 발 접지 시
-            float lowness = Mathf.InverseLerp(Body.RestHipHeight - 0.15f * legScale, Body.RestHipHeight * 0.42f, hipH);
-            // 짚고 일어나는 비중만큼 웅크림 (다리를 몸 아래로)
+            // 자세: 입력 웅크리기(pitch < 0)만 반영 (기울어짐·넘어짐 강제 웅크림 없음)
             float crouchIn = control && FeetGrounded ? Mathf.Clamp01(-Input.pitch) : 0f;
-            float down = Mathf.Max(crouchIn, Mathf.Max(lowness, GetUpWeight));
-            // 상체 숙임은 입력 웅크리기만. 일어날 때는 다리만 접고 상체는 세워 무게중심을 발 위에
+            float down = crouchIn;
 
             Vector3 aimWorld = new Vector3(Input.aim.x, 0f, Input.aim.y);
             Vector3 moveWorld = control ? Vector3.ClampMagnitude(new Vector3(Input.move.x, 0f, Input.move.y), 1f) : Vector3.zero;
@@ -826,17 +794,15 @@ namespace RagdollFight.Proto
             SupportN = 0f;
             TiltSaturation = 0f;
             Vector3 fH = Vector3.zero;
-            // 점프: 접지 상태에서 상승 엣지 시 전신 도약 (지면 반력 포함)
+            // 점프: KO가 아니고 발 접지 시 도약 (스태미나·기울기 제한 없음)
             bool jumpIn = enableMoves && control && Input.jump;
             bool jumpEdge = jumpIn && !jumpPrev;
             jumpPrev = jumpIn;
-            if (jumpEdge && Grounded && FeetGrounded && !IsDown && GetUpWeight < 0.25f && jumpCd <= 0f && !Exhausted && Stamina >= jumpStaminaCost)
+            if (jumpEdge && Grounded && FeetGrounded && jumpCd <= 0f)
             {
                 Vector3 dv = Vector3.up * jumpSpeed + moveWorld * jumpForwardBoost;
                 foreach (var rb in Body.bodies) rb.AddForce(dv * rb.mass, ForceMode.Impulse);
                 ApplyToGround(hit, -dv * M);
-                Stamina = Mathf.Max(0f, Stamina - jumpStaminaCost);
-                regenTimer = staminaRegenDelay;
                 jumpCd = jumpCooldown;
                 jumpAirTimer = 0.22f;
                 JumpCount++;
@@ -851,7 +817,7 @@ namespace RagdollFight.Proto
                 acc = Mathf.Clamp(acc, 0f, capG * g);
                 // 들고 있는 상대의 무게(들기 반작용의 아래 성분)는 다리가 추가로 받침
                 SupportN = acc * M + liftLoadPrev * Mathf.Max(feetFactor, GetUpWeight);
-                GaitActive = gaitMode && control && feetN > 0 && GetUpWeight < gaitMaxGetUp;
+                GaitActive = gaitMode && control && feetN > 0;
                 if (GaitActive)
                 {
                     float comHg = Mathf.Max(0.1f, com.y - (hips.position.y - hipH));
@@ -871,7 +837,7 @@ namespace RagdollFight.Proto
                 if (feetN > 0)
                 {
                     Vector3 vH = new Vector3(vCom.x, 0f, vCom.z);
-                    float spd = !gaitMode ? moveSpeed : GaitActive ? gaitMoveSpeed : gaitMoveSpeed * getUpMoveScale;
+                    float spd = gaitMode ? gaitMoveSpeed : moveSpeed;
                     fH = (moveWorld * spd + (control ? lungeVelPrev : Vector3.zero) - vH) * (moveAccel * M);
                     fH = Vector3.ClampMagnitude(fH, mu * SupportN * feetFactor);
                     if (GaitActive && moveForceAtFoot)
@@ -922,8 +888,7 @@ namespace RagdollFight.Proto
                 Quaternion delta = target * Quaternion.Inverse(hips.rotation);
                 if (delta.w < 0f) { delta.x = -delta.x; delta.y = -delta.y; delta.z = -delta.z; delta.w = -delta.w; }
                 delta.ToAngleAxis(out float angDeg, out Vector3 axis);
-                float kdEff = uprightKd * Mathf.Lerp(1f, hitFlinchKdScale, flinch01);
-                Vector3 tau = -hips.angularVelocity * kdEff;
+                Vector3 tau = -hips.angularVelocity * uprightKd;
                 if (angDeg > 0.01f && !float.IsNaN(axis.x) && !float.IsInfinity(axis.x))
                     tau += axis.normalized * (angDeg * Mathf.Deg2Rad * uprightKp);
                 Vector3 tauYaw = Vector3.Project(tau, Vector3.up);
@@ -1000,7 +965,7 @@ namespace RagdollFight.Proto
             lungeVel = Vector3.zero;
             // 발차기·박치기 상태 갱신
             UpdateKickAndHeadbutt(dt, control, muscle, ref twist);
-            capScaleNow = muscle * (Exhausted ? exhaustedArmScale : 1f);
+            capScaleNow = muscle;
             raiseNow = control && Input.raise;
             if (raiseNow) capScaleNow *= liftCapScale;
             twist += UpdateHand(hands[0], control && Input.handL, dt, muscle);
@@ -1024,11 +989,10 @@ namespace RagdollFight.Proto
                 twist += Sway() * walkTwistDeg * walkSpeed01;
                 lean += Mathf.Sin(SimTime * breatheHz * Mathf.PI * 2f) * breatheDeg * (1f - walkSpeed01);
             }
-            float flinchSpine = Mathf.Lerp(1f, hitFlinchSpineScale, flinch01);
             float hbBoost = headbuttPhase == MovePhase.Strike ? 2.4f : 1f;
             float headPitch = headbuttPhase == MovePhase.Strike ? 30f : 0f;
-            Drive(Part.Chest, Quaternion.Euler(crouchChestBend * crouchIn + lean, Mathf.Clamp(twist, -twistCap, twistCap), punchRollNow), muscle * spineStrength * flinchSpine * hbBoost, spineDamperScale * flinchSpine);
-            Drive(Part.Head, Quaternion.Euler(headPitch, 0f, 0f), muscle * headStrength * flinchSpine * hbBoost, headDamperScale * flinchSpine);
+            Drive(Part.Chest, Quaternion.Euler(crouchChestBend * crouchIn + lean, Mathf.Clamp(twist, -twistCap, twistCap), punchRollNow), muscle * spineStrength * hbBoost, spineDamperScale);
+            Drive(Part.Head, Quaternion.Euler(headPitch, 0f, 0f), muscle * headStrength * hbBoost, headDamperScale);
         }
 
         void UpdateKickAndHeadbutt(float dt, bool control, float muscle, ref float twist)
@@ -1041,15 +1005,13 @@ namespace RagdollFight.Proto
             }
             bool kickEdge = Input.kick && !kickPrev;
             kickPrev = Input.kick;
-            if (kickEdge && kickPhase == MovePhase.Idle && headbuttPhase == MovePhase.Idle && kickCd <= 0f && !IsDown && GetUpWeight < 0.3f && !Exhausted && Stamina >= kickStaminaCost)
+            if (kickEdge && kickPhase == MovePhase.Idle && headbuttPhase == MovePhase.Idle && kickCd <= 0f)
             {
                 kickPhase = MovePhase.Windup;
                 kickT = 0f;
                 kickAir = !FeetGrounded;
                 kickLeft = !kickLeft;
                 kickCd = kickCooldown;
-                Stamina = Mathf.Max(0f, Stamina - kickStaminaCost);
-                regenTimer = staminaRegenDelay;
                 KickCount++;
             }
             if (kickPhase != MovePhase.Idle)
@@ -1061,22 +1023,14 @@ namespace RagdollFight.Proto
                         if (kickT >= kickWindupTime)
                         {
                             kickPhase = MovePhase.Strike; kickT = 0f;
-                            Vector3 dir = Opponent != null ? Flat(Opponent.Com() - Com()) : facing;
                             if (kickAir)
                             {
                                 // 공중 드롭킥: 별도 추진 없이 이동+점프 운동량을 유지한 채 몸만 뒤로 수평 눕힘
+                                Vector3 dir = Opponent != null ? Flat(Opponent.Com() - Com()) : facing;
                                 Vector3 pitchAxis = Vector3.Cross(Vector3.up, dir);
                                 Body[Part.Hips].AddTorque(-pitchAxis * 45f, ForceMode.Impulse);
                                 Body[Part.Chest].AddTorque(-pitchAxis * 45f, ForceMode.Impulse);
                                 diveTimer = 0.35f;
-                            }
-                            else
-                            {
-                                // 지상 발차기: 순수 내부 힘 쌍(운동량 합 0)으로 차는 발만 전방으로 스윙
-                                var legRb = Body[kickLeft ? Part.LowerLegL : Part.LowerLegR];
-                                Vector3 whip = (dir * 4.5f + Vector3.up * 2.5f) * legRb.mass;
-                                legRb.AddForce(whip, ForceMode.Impulse);
-                                Body[Part.Hips].AddForce(-whip, ForceMode.Impulse);
                             }
                         }
                         break;
@@ -1134,31 +1088,21 @@ namespace RagdollFight.Proto
             // 박치기: 별도 추진 없이 자세 전환만 (지상 = 스탠딩 박치기, 달리기+점프 중 = 다이빙 박치기)
             bool hbEdge = Input.headbutt && !headbuttPrev;
             headbuttPrev = Input.headbutt;
-            if (hbEdge && headbuttPhase == MovePhase.Idle && kickPhase == MovePhase.Idle && headbuttCd <= 0f && !IsDown && GetUpWeight < 0.35f && !Exhausted && Stamina >= headbuttStaminaCost)
+            if (hbEdge && headbuttPhase == MovePhase.Idle && kickPhase == MovePhase.Idle && headbuttCd <= 0f)
             {
                 headbuttPhase = MovePhase.Strike;
                 headbuttT = 0f;
                 headbuttConnected = false;
                 headbuttCd = headbuttCooldown;
-                Stamina = Mathf.Max(0f, Stamina - headbuttStaminaCost);
-                regenTimer = staminaRegenDelay;
                 HeadbuttCount++;
-                Vector3 hdir = Opponent != null ? Flat(Opponent.Body[Part.Head].position - Body[Part.Head].position) : facing;
                 if (!FeetGrounded)
                 {
                     // 공중 박치기: 이동+점프 운동량을 유지한 채 몸 전체만 앞으로 수평 눕힘
+                    Vector3 hdir = Opponent != null ? Flat(Opponent.Body[Part.Head].position - Body[Part.Head].position) : facing;
                     Vector3 pitchAxis = Vector3.Cross(Vector3.up, hdir);
                     Body[Part.Hips].AddTorque(pitchAxis * 50f, ForceMode.Impulse);
                     Body[Part.Chest].AddTorque(pitchAxis * 55f, ForceMode.Impulse);
                     diveTimer = 0.30f;
-                }
-                else
-                {
-                    // 지상 박치기: 순수 내부 힘 쌍(운동량 합 0)으로 상체·머리만 앞으로 강하게 스냅
-                    Vector3 snap = hdir * (3.2f * Body[Part.Head].mass);
-                    Body[Part.Head].AddForce(snap, ForceMode.Impulse);
-                    Body[Part.Chest].AddForce(hdir * (1.5f * Body[Part.Chest].mass), ForceMode.Impulse);
-                    Body[Part.Hips].AddForce(-(snap + hdir * (1.5f * Body[Part.Chest].mass)), ForceMode.Impulse);
                 }
             }
             if (headbuttPhase != MovePhase.Idle)
@@ -1195,33 +1139,9 @@ namespace RagdollFight.Proto
         {
             liftLoadPrev = 0f;
             IsLifting = false;
-            if (!enableLiftAssist || !control || Exhausted) return;
+            if (!enableLiftAssist || !control || !raiseNow || Exhausted) return;
             float g = -Physics.gravity.y;
             float M = Body.TotalMass;
-            // 만세 없이 잡은 채 이동할 때(끌기): 잡은 상대를 살짝 들어 바닥 마찰을 줄이고, 그 무게(반작용)는 내 발에 실려 견인력 확보
-            if (!raiseNow)
-            {
-                if (dragUnweightG <= 0f || moveWorld.sqrMagnitude < 0.01f || !FeetGrounded) return;
-                Vector3 FmeDrag = Vector3.zero;
-                bool anyDrag = false;
-                foreach (var h in hands)
-                {
-                    if (h.grip == null || h.gripTarget == null) continue;
-                    var other = h.gripTarget.GetComponentInParent<ProtoFighter>();
-                    if (other == null || other == this) continue;
-                    // 이미 높이 들려 있으면 더 들지 않음
-                    if (other.Com().y > Body[Part.Hips].position.y + 0.15f) continue;
-                    Vector3 F = Vector3.up * (dragUnweightG * M * g);
-                    float mO = other.Body.TotalMass;
-                    foreach (var rb in other.Body.bodies) rb.AddForce(F * (rb.mass / mO), ForceMode.Force);
-                    FmeDrag -= F;
-                    anyDrag = true;
-                }
-                if (!anyDrag) return;
-                foreach (var rb in Body.bodies) rb.AddForce(FmeDrag * (rb.mass / M), ForceMode.Force);
-                liftLoadPrev = Mathf.Max(0f, -FmeDrag.y);
-                return;
-            }
             Vector3 feet = FeetCenter();
             Vector3 target = feet + Vector3.up * liftHeight + facing * liftForward;
             Vector3 meVel = ComVelocity();
@@ -1338,18 +1258,13 @@ namespace RagdollFight.Proto
             SetState(BodyState.KO);
         }
 
-        /// <summary>머리 피격. 일정 속도·충격량 이상만 피해 (지속적인 맞닿음은 제외). 깨어난 직후 피해 감소</summary>
-        public void TakeHeadHit(float impulse, StrikeKind kind = StrikeKind.Punch)
+        /// <summary>피격 처리: 부위·공격단계 무관, 순수 물리 충격량(m·Δv)만으로 뇌진탕 누적. KO 기상 보호(protectTime)만 유지</summary>
+        public void TakeHeadHit(float impulse)
         {
-            if (State == BodyState.KO || hitCooldown > 0f) return;
+            if (State == BodyState.KO) return;
             if (impulse <= koImpulseMin) return;
             float mult = protectTimer > 0f ? 1f - protectTimer / protectTime : 1f;
-            // 잡고 있는 동안 (손이 묶여 막을 수 없음) 피해 배율
-            if (GripCount > 0) mult *= gripHitMult;
-            if (kind == StrikeKind.Kick) mult *= kickDamageScale;
-            else if (kind == StrikeKind.Headbutt) mult *= headbuttDamageScale;
             Concussion += (impulse - koImpulseMin) / koImpulseScale * mult;
-            hitCooldown = 0.1f;
             CleanHitsTaken++;
             if (Concussion >= 1f) EnterKO();
         }
@@ -1416,7 +1331,7 @@ namespace RagdollFight.Proto
         /// </summary>
         void ResolveContacts(bool updateBaseline)
         {
-            float best = 0f; HeadHit bestH = default;
+            float best = 0f;
             for (int k = 0; k < contactPending.Length; k++)
             {
                 var rb = Body.bodies[k];
@@ -1426,75 +1341,21 @@ namespace RagdollFight.Proto
                 if (contactPending[k])
                 {
                     var h = pendingHits[k];
-                    Vector3 J = rb.mass * (dv - partDvPrev[k]);
-                    h.impulse = J.magnitude;
+                    Vector3 ddv = dv - partDvPrev[k];
+                    h.impulse = rb.mass * ddv.magnitude;
                     HeadHits.Add(h);
-                    // 펀치 한 번 = 피해 한 번: 같은 주먹이 onePunchWindow 안에 다시 닿은 건 피해 없음 (관절 반동이 재측정되는 것 방지)
-                    bool fresh = !h.byStrike || h.attacker == null || !lastDamageBy.TryGetValue((h.attacker, h.by), out float lt) || SimTime - lt > onePunchWindow;
-                    if (h.byStrike && fresh && (!damageHeadOnly || h.isHead) && h.impulse > best) { best = h.impulse; bestH = h; }
+                    // 모든 강한 물리 충돌에 속도 충격(Δv, G-force) 비례 피해 — 몸통·머리(Hips/Chest/Head) 피격만 뇌진탕 (때린 자기 주먹·발 반동으로 자폭 방지)
+                    if (k <= (int)Part.Head)
+                    {
+                        float shock = ddv.magnitude;
+                        if ((!damageHeadOnly || h.isHead) && shock > best) best = shock;
+                    }
                     contactPending[k] = false;
                 }
                 if (updateBaseline) { partDvPrev[k] = dv; partVelPrev[k] = v; }
             }
-            if (best > 0f)
-            {
-                // 피해 기준을 넘은 접촉만 그 펀치를 소모 (살짝 먼저 닿은 접촉이 뒤따르는 본타를 지우지 않게)
-                if (bestH.attacker != null && best > koImpulseMin)
-                {
-                    lastDamageBy[(bestH.attacker, bestH.by)] = SimTime;
-                    ApplyHitReaction(bestH, best);
-                }
-                TakeHeadHit(best, bestH.strikeKind);
-            }
+            if (best > koImpulseMin) TakeHeadHit(best);
         }
-
-        void ApplyHitReaction(HeadHit h, float impulse)
-        {
-            if (State == BodyState.KO) return;
-            if (hitFlinchTime > 0f) hitFlinchTimer = hitFlinchTime;
-            float popJ = h.strikeKind == StrikeKind.Kick ? kickPopImpulse : h.strikeKind == StrikeKind.Headbutt ? headbuttPopImpulse : hitPopImpulse;
-            float popT = h.strikeKind == StrikeKind.Kick ? kickPopTorque : h.strikeKind == StrikeKind.Headbutt ? headbuttPopTorque : hitPopTorque;
-            if (popJ <= 0f && popT <= 0f) return;
-            Vector3 dir = h.hitDir;
-            if (dir.sqrMagnitude < 1e-4f && h.attacker != null) dir = Body[Part.Chest].position - h.attacker.Body[Part.Chest].position;
-            dir.y = Mathf.Clamp(dir.y, -0.15f, 0.35f);
-            if (dir.sqrMagnitude < 1e-4f) return;
-            dir.Normalize();
-            float scale = Mathf.Clamp(impulse / 4f, 0.5f, 1.5f);
-            if (popJ > 0f && h.part >= 0 && h.part < Body.bodies.Length && Body.bodies[h.part] != null)
-            {
-                Vector3 J = dir * (popJ * scale);
-                float loc = Mathf.Clamp01(hitPopLocalRatio);
-                if (loc > 0f) Body.bodies[h.part].AddForce(J * loc, ForceMode.Impulse);
-                if (loc < 1f)
-                {
-                    float invM = 1f / Body.TotalMass;
-                    Vector3 Jb = J * (1f - loc);
-                    foreach (var rb in Body.bodies) rb.AddForce(Jb * (rb.mass * invM), ForceMode.Impulse);
-                }
-                if (h.attacker != null && h.attacker.Body != null)
-                {
-                    var ab = h.attacker.Body;
-                    float invMa = 1f / ab.TotalMass;
-                    ab[Part.Chest].AddForce(-J * 0.5f, ForceMode.Impulse);
-                    foreach (var rb in ab.bodies) rb.AddForce(-J * (0.5f * rb.mass * invMa), ForceMode.Impulse);
-                }
-            }
-            if (popT > 0f)
-            {
-                Vector3 axis = Vector3.Cross(Vector3.up, new Vector3(dir.x, 0f, dir.z));
-                if (axis.sqrMagnitude > 1e-4f)
-                {
-                    Vector3 T = axis.normalized * (popT * scale);
-                    Body[Part.Chest].AddTorque(T, ForceMode.Impulse);
-                    Body[Part.Hips].AddTorque(-T * 0.5f, ForceMode.Impulse);
-                }
-            }
-        }
-
-        readonly Dictionary<(ProtoFighter, string), float> lastDamageBy = new Dictionary<(ProtoFighter, string), float>();
-        [Tooltip("같은 주먹의 재접촉을 같은 펀치로 보는 시간 (s)")]
-        public float onePunchWindow = 0.25f;
 
         public int Whiffs;
 
@@ -1547,9 +1408,6 @@ namespace RagdollFight.Proto
 
             bool edge = pressed && !h.prev;
             h.prev = pressed;
-            // 상대에게 잡혀 있으면 (들려서 누운 자세여도) 펀치 허용: 잡힌 쪽의 반격 수단
-            bool heldByOpp = Opponent != null && Opponent.IsGripping(this);
-            if (edge && noPunchWhileDown && animLayer && !heldByOpp && (IsDown || GetUpWeight > 0.3f)) { edge = false; PunchSuppressed++; }
             if (edge)
             {
                 Release(h);
@@ -1565,8 +1423,6 @@ namespace RagdollFight.Proto
                     float surf = (h.target.position - Shoulder(h)).magnitude - PartRadius(h.target);
                     h.far = Mathf.Clamp01((surf - armLength * 0.9f) / farRange);
                 }
-                Stamina = Mathf.Max(0f, Stamina - punchStaminaCost);
-                regenTimer = staminaRegenDelay;
             }
             h.t += dt;
             if (h.phase == HandPhase.Windup || h.phase == HandPhase.Strike) lastOwnPunchTime = SimTime;
@@ -1586,7 +1442,7 @@ namespace RagdollFight.Proto
                     break;
             }
 
-            float armScale = muscle * (Exhausted ? exhaustedArmScale : 1f);
+            float armScale = muscle;
             // 오른손 펀치: 준비 때 오른 어깨를 뒤로(+yaw), 타격 때 앞으로(-yaw). 왼손은 반대
             float side = h.left ? -1f : 1f;
             float baseCap = capScaleNow;
@@ -1707,7 +1563,7 @@ namespace RagdollFight.Proto
         void GuardPose(Hand h, float strength, float side)
         {
             if (State == BodyState.KO) { IdlePose(h, strength); return; }
-            if (GetUpWeight > 0.3f || !FeetGrounded)
+            if (!FeetGrounded && LimbsOnGround)
             {
                 if (groundPushArms)
                 {
@@ -1910,8 +1766,6 @@ namespace RagdollFight.Proto
                 var c = grabBuf[k];
                 var rb = c.attachedRigidbody;
                 if (rb != null && Body.Owns(rb)) continue;
-                Vector3 vOther = rb != null ? rb.GetPointVelocity(tip) : Vector3.zero;
-                if ((fore.GetPointVelocity(tip) - vOther).magnitude > grabMaxRelSpeed) continue;
                 var fj = fore.gameObject.AddComponent<FixedJoint>();
                 fj.connectedBody = rb;
                 fj.breakForce = gripBreakForce;
@@ -1986,20 +1840,39 @@ namespace RagdollFight.Proto
         {
             if (owner == null || owner.Body == null) return;
             if (c.rigidbody != null && owner.Body.Owns(c.rigidbody)) return;
-            if (c.rigidbody == null || c.rigidbody.GetComponentInParent<Ragdoll>() == null) { owner.ReportGroundContact(partIndex); return; }
+            float relSpd = c.relativeVelocity.magnitude;
+            if (c.rigidbody == null || c.rigidbody.GetComponentInParent<Ragdoll>() == null)
+            {
+                owner.ReportGroundContact(partIndex);
+                // 벽·바닥에 강하게 부딪힌 충격도 동일 기준(koMinRelSpeed)으로 피해 (발 착지 제외)
+                bool isFoot = partIndex == (int)Part.LowerLegL || partIndex == (int)Part.LowerLegR;
+                if (enter && !isFoot && relSpd >= owner.koMinRelSpeed)
+                {
+                    owner.ReportHeadContact(new HeadHit
+                    {
+                        part = partIndex, isHead = isHead,
+                        colImpulse = c.impulse.magnitude, relSpeed = relSpd, time = owner.SimTime,
+                        fromFighter = false, by = c.collider != null ? c.collider.name : "world", enter = true,
+                    });
+                }
+                return;
+            }
             var attacker = c.rigidbody.GetComponentInParent<ProtoFighter>();
             bool fromFighter = attacker != null && attacker != owner;
-            if (fromFighter && (enter || c.relativeVelocity.sqrMagnitude > 1f)) owner.ReportBodyContact(attacker, c.rigidbody);
+            if (fromFighter && (enter || relSpd > 1f)) owner.ReportBodyContact(attacker, c.rigidbody);
             if (!fromFighter) return;
             string by = c.rigidbody.name;
-            var sk = fromFighter ? attacker.StrikeKindOf(c.rigidbody) : StrikeKind.None;
-            owner.ReportHeadContact(new HeadHit
+            var sk = attacker.StrikeKindOf(c.rigidbody);
+            if (relSpd >= owner.koMinRelSpeed)
             {
-                part = partIndex, isHead = isHead,
-                colImpulse = c.impulse.magnitude, relSpeed = c.relativeVelocity.magnitude, time = owner.SimTime,
-                fromFighter = fromFighter, attacker = fromFighter ? attacker : null, by = by, byBody = c.rigidbody, hitDir = c.rigidbody.linearVelocity, byArm = fromFighter && by.Contains("Arm"), enter = enter,
-                byStrike = sk != StrikeKind.None, strikeKind = sk,
-            });
+                owner.ReportHeadContact(new HeadHit
+                {
+                    part = partIndex, isHead = isHead,
+                    colImpulse = c.impulse.magnitude, relSpeed = relSpd, time = owner.SimTime,
+                    fromFighter = true, attacker = attacker, by = by, byBody = c.rigidbody, hitDir = c.rigidbody.linearVelocity, byArm = by.Contains("Arm"), enter = enter,
+                    byStrike = sk != StrikeKind.None, strikeKind = sk,
+                });
+            }
             if (sk != StrikeKind.None) attacker.NoteConnect(c.rigidbody);
         }
     }
