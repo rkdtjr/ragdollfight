@@ -296,6 +296,10 @@ namespace RagdollFight
                 opponentAgent.AddReward(mutual ? mutualFallReward : -result * winReward);
                 stats.Add("Proto/SelfPlayMutualFall", mutual ? 1f : 0f);
                 stats.Add("Proto/SelfPlayTimeout", outcome == RingOutJudge.Outcome.None ? 1f : 0f);
+                stats.Add("Proto/SelfPlayGripTime", epGripTime);
+                stats.Add("Proto/SelfPlayLiftTime", epLiftTime);
+                stats.Add("Proto/SelfPlayOppKO", Fighters[1].KoCount);
+                stats.Add("Proto/SelfPlayEpisodeLength", roundTime - TimeLeft);
             }
             else
             {
