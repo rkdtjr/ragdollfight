@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# ProtoTrain_v2 (8.4x7.0m rooftop + pure-Newtonian lift + 2x KO resistance + punch-cancel fix)
-# Overnight Master Queue (~3.5 hours total):
-#   Batch 1~3: Main 4-arm MLP 3M x 3 seeds (0 Base, 1 WinCur, 2 GoalObs, 1+2 WinCur+GoalObs)
-#   Batch 4~5: -moves 1 (jump/kick/headbutt, init-bias=-2.5) MLP 3M x 3 seeds + 1_step_s1 control
+# ProtoTrain_v2 (8.4x7.0m rooftop + pure Newtonian lift + 2x KO resistance + counter-attacking bot + punch-cancel fix)
+# Overnight Master Queue (~3h 50m total, finishes ~08:50):
+#   Batch 1~2: Main 4-arm MLP 3M (0 Base s1-2, 2 GoalObs s1-2, 1 WinCur s1-2, 1+2 s1-2)
+#   Batch 3  : Main 1 & 1+2 s3 completion + -moves 1 (1_win s1, 12_win s1)
+#   Batch 4  : -moves 1 completion (0_base s1, 1_win s2, 12_win s2-3)
+#   Batch 5  : Appendix representative large backbones on v2 (1+2, 3M): BroResNet, FT-Transformer, 4L Mamba
 #   Batch 6  : 2-stage Full-Rooftop Self-Play (ML-Agents: 1.5M warmup -> 3M selfplay 50% + bots 50%)
-#   Batch 7  : Auto TensorBoard summary table + 5 highlight demo videos
+#   Batch 7  : Morning summary table + 6 highlight demo videos
 set -euo pipefail
 
 BASE="$HOME/remote/rf-proto"
@@ -26,22 +28,24 @@ cleanup_procs() {
 
 run_batch() {
   local batch_name="$1"
-  shift
+  local num_envs="$2"
+  local arenas="$3"
+  shift 3
   log "=== START $batch_name ==="
   local pids=()
   for spec in "$@"; do
-    # spec = run_id:wallCur:wallMode:goalObs:moves:seed:port
-    IFS=: read -r run_id wc wm go mv sd port <<< "$spec"
+    # spec = run_id:backbone:wallCur:wallMode:goalObs:moves:seed:port
+    IFS=: read -r run_id bb wc wm go mv sd port <<< "$spec"
     rm -rf "$RES/$run_id" "$BASE/log_${run_id}.txt"
-    log "  LAUNCH $run_id (wallCur=$wc wallMode=$wm goalObs=$go moves=$mv seed=$sd port=$port)"
+    log "  LAUNCH $run_id (bb=$bb wallCur=$wc wallMode=$wm goalObs=$go moves=$mv seed=$sd port=$port)"
     "$PY" "$SCRIPT" \
-      --run-id="$run_id" --backbone=mlp --separate-critic=1 --beta-schedule=linear \
+      --run-id="$run_id" --backbone="$bb" --separate-critic=1 --beta-schedule=linear \
       --wallCur="$wc" --wall-mode="$wm" --win-wall-max=0.50 \
       --goalObs="$go" --pbrs=0 --moves="$mv" --moves-init-bias=-2.5 \
       --env-path="$ENV" --results-dir="$RES" \
-      --num-envs=3 --arenas=25 --time-scale=35 --base-port="$port" --seed="$sd" \
+      --num-envs="$num_envs" --arenas="$arenas" --time-scale=35 --base-port="$port" --seed="$sd" \
       --max-steps=3000000 --save-every=1000000 \
-      --buffer-size=20480 --batch-size=2048 --num-epochs=3 \
+      --buffer-size=20480 --batch-size=2048 --seq-len=32 --num-epochs=3 \
       --lr=3e-4 --beta=1.5e-3 --gamma=0.995 --gae-lambda=0.95 \
       --summary-freq=20000 \
       > "$BASE/log_${run_id}.txt" 2>&1 &
@@ -56,42 +60,41 @@ run_batch() {
 }
 
 cleanup_procs
-log "OVERNIGHT V2 QUEUE START (8.4x7.0m rooftop, pure Newtonian lift, 2x KO resistance)"
+log "OVERNIGHT V2 QUEUE START (8.4x7.0m rooftop, pure Newtonian lift, 2x KO resistance, counter-bot)"
 
-# Batch 1: Main 4-arm seed 1
-run_batch "Batch 1 (Main 4-arm s1, 3M)" \
-  "v2_0_base_s1:0:step:0:0:1:5100" \
-  "v2_1_win_s1:1:win:0:0:1:5115" \
-  "v2_2_obs_s1:0:step:1:0:1:5130" \
-  "v2_12_win_s1:1:win:1:0:1:5145"
+# Batch 1: Main 4-arm seed 1 (MLP 3M)
+run_batch "Batch 1 (Main 4-arm s1, 3M)" 3 25 \
+  "v2_0_base_s1:mlp:0:step:0:0:1:5100" \
+  "v2_2_obs_s1:mlp:0:step:1:0:1:5115" \
+  "v2_1_win_s1:mlp:1:win:0:0:1:5130" \
+  "v2_12_win_s1:mlp:1:win:1:0:1:5145"
 
-# Batch 2: Main 4-arm seed 2
-run_batch "Batch 2 (Main 4-arm s2, 3M)" \
-  "v2_0_base_s2:0:step:0:0:2:5100" \
-  "v2_1_win_s2:1:win:0:0:2:5115" \
-  "v2_2_obs_s2:0:step:1:0:2:5130" \
-  "v2_12_win_s2:1:win:1:0:2:5145"
+# Batch 2: Main 4-arm seed 2 (MLP 3M)
+run_batch "Batch 2 (Main 4-arm s2, 3M)" 3 25 \
+  "v2_0_base_s2:mlp:0:step:0:0:2:5100" \
+  "v2_2_obs_s2:mlp:0:step:1:0:2:5115" \
+  "v2_1_win_s2:mlp:1:win:0:0:2:5130" \
+  "v2_12_win_s2:mlp:1:win:1:0:2:5145"
 
-# Batch 3: Main 4-arm seed 3
-run_batch "Batch 3 (Main 4-arm s3, 3M)" \
-  "v2_0_base_s3:0:step:0:0:3:5100" \
-  "v2_1_win_s3:1:win:0:0:3:5115" \
-  "v2_2_obs_s3:0:step:1:0:3:5130" \
-  "v2_12_win_s3:1:win:1:0:3:5145"
+# Batch 3: Main 1 & 1+2 s3 + -moves 1 start (MLP 3M)
+run_batch "Batch 3 (1 & 1+2 s3 + -moves 1 start, 3M)" 3 25 \
+  "v2_1_win_s3:mlp:1:win:0:0:3:5100" \
+  "v2_12_win_s3:mlp:1:win:1:0:3:5115" \
+  "v2_mov_1_win_s1:mlp:1:win:0:1:1:5130" \
+  "v2_mov_12_win_s1:mlp:1:win:1:1:1:5145"
 
-# Batch 4: -moves 1 (jump/kick/headbutt) 3M (0_base, 1_win s1, 12_win s1-2)
-run_batch "Batch 4 (-moves 1 3M part 1)" \
-  "v2_mov_0_base_s1:0:step:0:1:1:5100" \
-  "v2_mov_1_win_s1:1:win:0:1:1:5115" \
-  "v2_mov_12_win_s1:1:win:1:1:1:5130" \
-  "v2_mov_12_win_s2:1:win:1:1:2:5145"
+# Batch 4: -moves 1 completion (MLP 3M)
+run_batch "Batch 4 (-moves 1 completion, 3M)" 3 25 \
+  "v2_mov_0_base_s1:mlp:0:step:0:1:1:5100" \
+  "v2_mov_1_win_s2:mlp:1:win:0:1:2:5115" \
+  "v2_mov_12_win_s2:mlp:1:win:1:1:2:5130" \
+  "v2_mov_12_win_s3:mlp:1:win:1:1:3:5145"
 
-# Batch 5: -moves 1 3M part 2 + step-curriculum control
-run_batch "Batch 5 (-moves 1 3M part 2 + step cur)" \
-  "v2_mov_1_win_s2:1:win:0:1:2:5100" \
-  "v2_mov_1_win_s3:1:win:0:1:3:5115" \
-  "v2_mov_12_win_s3:1:win:1:1:3:5130" \
-  "v2_1_step_s1:1:step:0:0:1:5145"
+# Batch 5: Appendix representative large backbones on v2 (1+2, 3M, 3 concurrent x 3x35)
+run_batch "Batch 5 (Appendix 3 large backbones on v2 1+2, 3M)" 3 35 \
+  "v2_arch_bro_resnet_3M:bro_resnet:1:win:1:0:1:5100" \
+  "v2_arch_ft_transformer_3M:ft_transformer:1:win:1:0:1:5115" \
+  "v2_arch_mamba_3M:deep_mamba:1:win:1:0:1:5130"
 
 # Batch 6: 2-stage Full-Rooftop Self-Play via ML-Agents (1.5M warmup -> 3M selfplay)
 log "=== START Batch 6 (v2 2-stage Self-Play: 1.5M warmup -> 3M SP) ==="
@@ -118,16 +121,18 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 base = os.path.expanduser("~/remote/rf-proto/ml_results")
 groups = [
-    ("0: Baseline (3M)",           ["v2_0_base_s1", "v2_0_base_s2", "v2_0_base_s3"]),
-    ("2: GoalObs Only (3M)",       ["v2_2_obs_s1", "v2_2_obs_s2", "v2_2_obs_s3"]),
-    ("1: WinCur (3M)",             ["v2_1_win_s1", "v2_1_win_s2", "v2_1_win_s3"]),
-    ("1: StepCur (3M, s1)",        ["v2_1_step_s1"]),
-    ("1+2: WinCur+GoalObs (3M)",   ["v2_12_win_s1", "v2_12_win_s2", "v2_12_win_s3"]),
-    ("Mov 0: Base+Moves (3M, s1)", ["v2_mov_0_base_s1"]),
-    ("Mov 1: WinCur+Moves (3M)",   ["v2_mov_1_win_s1", "v2_mov_1_win_s2", "v2_mov_1_win_s3"]),
-    ("Mov 1+2: Full+Moves (3M)",   ["v2_mov_12_win_s1", "v2_mov_12_win_s2", "v2_mov_12_win_s3"]),
-    ("SP Pre (1.5M)",              ["v2_sp_pre_12"]),
-    ("SP 2-Stage (3M)",            ["v2_sp_12_3M"]),
+    ("0: Baseline (3M)",            ["v2_0_base_s1", "v2_0_base_s2"]),
+    ("2: GoalObs Only (3M)",        ["v2_2_obs_s1", "v2_2_obs_s2"]),
+    ("1: WinCur (3M)",              ["v2_1_win_s1", "v2_1_win_s2", "v2_1_win_s3"]),
+    ("1+2: WinCur+GoalObs (3M)",    ["v2_12_win_s1", "v2_12_win_s2", "v2_12_win_s3"]),
+    ("Mov 0: Base+Moves (3M)",      ["v2_mov_0_base_s1"]),
+    ("Mov 1: WinCur+Moves (3M)",    ["v2_mov_1_win_s1", "v2_mov_1_win_s2"]),
+    ("Mov 1+2: Full+Moves (3M)",    ["v2_mov_12_win_s1", "v2_mov_12_win_s2", "v2_mov_12_win_s3"]),
+    ("Arch: BroResNet 1+2 (3M)",    ["v2_arch_bro_resnet_3M"]),
+    ("Arch: FT-Trans 1+2 (3M)",     ["v2_arch_ft_transformer_3M"]),
+    ("Arch: 4L Mamba 1+2 (3M)",     ["v2_arch_mamba_3M"]),
+    ("SP Pre (1.5M)",               ["v2_sp_pre_12"]),
+    ("SP 2-Stage (3M)",             ["v2_sp_12_3M"]),
 ]
 
 def read_run(run_id):
@@ -182,6 +187,7 @@ record_one "v2_0_base_3M"   "$RES/v2_0_base_s1/ProtoFighter.pt"      0 0 5260
 record_one "v2_1_win_3M"    "$RES/v2_1_win_s1/ProtoFighter.pt"       0 0 5261
 record_one "v2_12_win_3M"   "$RES/v2_12_win_s1/ProtoFighter.pt"      1 0 5262
 record_one "v2_mov_12_3M"   "$RES/v2_mov_12_win_s1/ProtoFighter.pt"  1 1 5263
-record_one "v2_sp_12_3M"    "$RES/v2_sp_12_3M/ProtoFighter.onnx"     1 0 5264
+record_one "v2_mamba_12_3M" "$RES/v2_arch_mamba_3M/ProtoFighter.pt"  1 0 5264
+record_one "v2_sp_12_3M"    "$RES/v2_sp_12_3M/ProtoFighter.onnx"     1 0 5265
 
 log "=== OVERNIGHT V2 QUEUE ALL DONE ==="

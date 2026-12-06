@@ -84,6 +84,31 @@ namespace RagdollFight.Proto
             bool gripping = me.IsGripping(opp);
             input.aim = toOpp;
 
+            // 상대에게 잡혀 공중에 들렸을 때: 아래(상대 머리)를 조준해 펀치·킥 반격 + 몸부림
+            if (opp.IsGripping(me) && !me.FeetGrounded)
+            {
+                Vector3 toHead = opp.Body[Part.Head].position - me.Body[Part.Hips].position;
+                Vector2 aimHead = XZ(toHead);
+                input.aim = aimHead.sqrMagnitude > 1e-4f ? aimHead : toOpp;
+                input.pitch = -0.6f;
+                float t = me.SimTime;
+                input.move = new Vector2(Mathf.Cos(t * 7f), Mathf.Sin(t * 7f));
+                nextPunch -= dt;
+                if (nextPunch <= 0f)
+                {
+                    punchRight = !punchRight;
+                    tapLeft = tapTime;
+                    nextPunch = 0.28f;
+                }
+                if (tapLeft > 0f)
+                {
+                    tapLeft -= dt;
+                    if (punchRight) input.handR = true; else input.handL = true;
+                }
+                input.kick = ((int)(t * 100f) % 45) < 6;
+                return input;
+            }
+
             switch (mode)
             {
                 case Mode.Approach:
