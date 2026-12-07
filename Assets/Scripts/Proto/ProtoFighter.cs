@@ -91,6 +91,7 @@ namespace RagdollFight.Proto
         public float liftKp = 70f, liftKd = 14f;
         public float liftHorizScale = 0.0f;
         public float staminaDrainPerHand = 0.07f;
+        public float staminaDrainLiftPerG = 0.14f;
         public float staminaRegen = 0.35f, staminaRegenDelay = 0.5f, regrabThreshold = 0.3f;
 
         [Header("뉴턴 법선 충돌 · KO")]
@@ -394,12 +395,15 @@ namespace RagdollFight.Proto
                 float targetH = Body.RestHipHeight - crouchDepth * crouch;
                 float acc = Mathf.Clamp(g + hoverSpring * (targetH - hipH) - hoverDamper * vCom.y, 0f, capG * g);
                 float ownSupportN = acc * M;
+                // 운반 하중 비율: 같은 체중 상대를 들면 자연스럽게 이동 속도·추진 여력이 반감
+                float carryRatio = carriedMassPrev > 1e-3f ? M / (M + carriedMassPrev) : 1f;
+                float spd = (gaitMode ? gaitMoveSpeed : moveSpeed) * carryRatio;
                 SupportN = ownSupportN + liftLoadPrev * Mathf.Max(feetFactor, GetUpWeight);
                 GaitActive = gaitMode && control && feetN > 0;
                 if (GaitActive)
                 {
                     float comHg = Mathf.Max(0.1f, com.y - (hips.position.y - hipH));
-                    SupportN = GaitSupport(dt, SupportN, com, vCom, comHg, moveWorld * gaitMoveSpeed + stepVelPrev, g, hit, pose.legL.overrideGait, pose.legR.overrideGait);
+                    SupportN = GaitSupport(dt, SupportN, com, vCom, comHg, moveWorld * spd + stepVelPrev, g, hit, pose.legL.overrideGait, pose.legR.overrideGait);
                 }
                 else
                 {
@@ -411,9 +415,8 @@ namespace RagdollFight.Proto
                 if (feetN > 0)
                 {
                     Vector3 vH = new Vector3(vCom.x, 0f, vCom.z);
-                    float spd = gaitMode ? gaitMoveSpeed : moveSpeed;
                     fH = (moveWorld * spd + (control ? stepVelPrev : Vector3.zero) - vH) * (moveAccel * M);
-                    fH = Vector3.ClampMagnitude(fH, mu * SupportN * feetFactor);
+                    fH = Vector3.ClampMagnitude(fH, mu * ownSupportN * feetFactor);
                     if (GaitActive && moveForceAtFoot)
                     {
                         Vector3 fpt = Vector3.zero; int nst = 0;
@@ -802,7 +805,9 @@ namespace RagdollFight.Proto
             int grips = GripCount;
             if (grips > 0)
             {
-                Stamina = Mathf.Max(0f, Stamina - staminaDrainPerHand * grips * dt);
+                float liftG = liftLoadPrev / Mathf.Max(1f, Body.TotalMass * -Physics.gravity.y);
+                float drain = staminaDrainPerHand * grips + staminaDrainLiftPerG * Mathf.Clamp(liftG, 0f, 2f);
+                Stamina = Mathf.Max(0f, Stamina - drain * dt);
                 regenTimer = staminaRegenDelay;
             }
             else if (regenTimer > 0f) regenTimer -= dt;

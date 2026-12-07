@@ -13,6 +13,8 @@ namespace RagdollFight.Proto
         public float windupTime = 0.15f, strikeTime = 0.10f, recoverTime = 0.14f;
         public float strikeDamperScale = 0.15f;
         public float armRestEffort = 0.04f;      // 평상시 내린 팔
+        public float armRecoverEffort = 0.25f;   // 펀치 직후 능동 회수·제동
+        public float recoverDamperScale = 1.5f;  // 펀치 후 관성 흔들림 감쇠
         public float armGuardEffort = 0.10f;     // 가드·바닥 짚기 기본
         public float armReachEffort = 0.28f;     // 잡기·만세
         public float armStrikeEffort = 1.0f;     // 100% 전력 스윙
@@ -52,7 +54,7 @@ namespace RagdollFight.Proto
         public float walkTwistDeg = 10f, walkArmSwingDeg = 30f;
         public float breatheDeg = 0f, breatheHz = 1.3f;
         public float punchPullElbowDeg = 135f, punchTwistBackDeg = 35f, punchTwistDeg = 58f;
-        public float hookFwdDeg = 20f, hookElbowDeg = 100f, hookUpDeg = 18f;
+        public float hookFwdDeg = -30f, hookElbowDeg = 130f, hookUpDeg = 18f;
         public float windupElbowDeg = 140f, windupDropDeg = 20f, torsoTwistDeg = 20f;
         public float punchCommitLeanDeg = 16f, punchStepSpeed = 1.4f;
         public float punchWindupLeanDeg = 8f, punchRollDeg = 14f;
@@ -287,7 +289,7 @@ namespace RagdollFight.Proto
         {
             bool edge = pressed && !h.prev;
             h.prev = pressed;
-            if (edge && h.phase != HandPhase.Windup && h.phase != HandPhase.Strike)
+            if (edge && (h.phase == HandPhase.Idle || h.phase == HandPhase.Reach))
             {
                 h.phase = HandPhase.Windup;
                 h.t = 0f;
@@ -343,8 +345,8 @@ namespace RagdollFight.Proto
             Vector3 sh = f.ShoulderPos(h.left);
             bool gripping = f.IsHandGripping(h.left);
 
-            // 만세 자세
-            if (raise && !punching)
+            // 만세 자세 (펀치 스윙·회수 중에는 급전환 차단)
+            if (raise && !punching && h.phase != HandPhase.Recover)
             {
                 wantGrip = h.phase == HandPhase.Reach;
                 if (wantGrip && !gripping && !f.Exhausted && f.GripCount > 0 && f.Opponent != null)
@@ -445,20 +447,22 @@ namespace RagdollFight.Proto
         LimbPose BuildRestOrPushUpPose(ProtoFighter f, HandState h, float side)
         {
             Quaternion chestRot = f.Body[Part.Chest].rotation;
-            float recBoost = h.phase == HandPhase.Recover ? 1.4f : 1f;
+            bool recovering = h.phase == HandPhase.Recover;
+            float recDamper = recovering ? recoverDamperScale : 1f;
+            float restEff = recovering ? armRecoverEffort : armRestEffort;
             if (!animLayer)
             {
                 return new LimbPose
                 {
                     upperRot = Quaternion.Euler(-10f, 0f, h.left ? -8f : 8f),
                     lowerRot = Quaternion.Euler(-20f, 0f, 0f),
-                    effort = Mathf.Clamp01(armRestEffort * recBoost),
-                    damperScale = 1f,
+                    effort = Mathf.Clamp01(restEff),
+                    damperScale = recDamper,
                 };
             }
             if (!f.FeetGrounded && f.LimbsOnGround)
             {
-                float pushEffort = Mathf.Clamp01(armGuardEffort * 2.0f * recBoost);
+                float pushEffort = Mathf.Clamp01(Mathf.Max(armGuardEffort * 2.0f, restEff));
                 if (groundPushArms)
                 {
                     Vector3 sh = f.ShoulderPos(h.left);
@@ -474,7 +478,7 @@ namespace RagdollFight.Proto
                     upperRot = Quaternion.Euler(-pushUpShoulderDeg, 0f, side * 10f),
                     lowerRot = Quaternion.Euler(-pushUpElbowDeg, 0f, 0f),
                     effort = pushEffort,
-                    damperScale = 1f,
+                    damperScale = recDamper,
                 };
             }
             float sw = f.SwaySignal * walkArmSwingDeg * f.WalkSpeed01 * (h.left ? 1f : -1f);
@@ -484,16 +488,16 @@ namespace RagdollFight.Proto
                 {
                     upperRot = Quaternion.Euler(-downShoulderDeg + sw, 0f, side * downOutDeg),
                     lowerRot = Quaternion.Euler(-downElbowDeg, 0f, 0f),
-                    effort = Mathf.Clamp01(armRestEffort * recBoost),
-                    damperScale = 1f,
+                    effort = Mathf.Clamp01(restEff),
+                    damperScale = recDamper,
                 };
             }
             return new LimbPose
             {
                 upperRot = Quaternion.Euler(-guardShoulderDeg + sw, 0f, side * guardOutDeg),
                 lowerRot = Quaternion.Euler(-guardElbowDeg, 0f, 0f),
-                effort = Mathf.Clamp01(armGuardEffort * recBoost),
-                damperScale = 1f,
+                effort = Mathf.Clamp01(recovering ? armRecoverEffort : armGuardEffort),
+                damperScale = recDamper,
             };
         }
 

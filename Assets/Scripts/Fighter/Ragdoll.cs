@@ -94,9 +94,9 @@ namespace RagdollFight
             {
                 float s = side == 0 ? -1f : 1f;
                 Joint(side == 0 ? Part.UpperArmL : Part.UpperArmR, Part.Chest, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY, 0f), 300f, 20f, 175f, 90f);
-                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY - 0.27f, 0f), 150f, 10f, 150f, 20f);
+                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(ChunkyShoulderX * s, ChunkyShoulderY - 0.27f, 0f), 150f, 10f, -5f, 150f, 15f);
                 Joint(side == 0 ? Part.UpperLegL : Part.UpperLegR, Part.Hips, new Vector3(0.14f * s, 0.42f, 0f), 600f, 40f, 100f, 35f);
-                Joint(side == 0 ? Part.LowerLegL : Part.LowerLegR, side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.22f, 0f), 400f, 25f, 140f, 10f);
+                Joint(side == 0 ? Part.LowerLegL : Part.LowerLegR, side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.22f, 0f), 400f, 25f, -140f, 5f, 10f);
             }
             RestHipHeight = 0.51f;
             ShoulderAboveChest = ChunkyShoulderY - 0.86f;
@@ -181,9 +181,9 @@ namespace RagdollFight
             {
                 float s = side == 0 ? -1f : 1f;
                 Joint(side == 0 ? Part.UpperArmL : Part.UpperArmR, Part.Chest, new Vector3(0.37f * s, 1.43f, 0f), 300f, 20f, 175f, 90f);
-                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(0.37f * s, 1.07f, 0f), 150f, 10f, 150f, 20f);
+                Joint(side == 0 ? Part.LowerArmL : Part.LowerArmR, side == 0 ? Part.UpperArmL : Part.UpperArmR, new Vector3(0.37f * s, 1.07f, 0f), 150f, 10f, -5f, 150f, 15f);
                 Joint(side == 0 ? Part.UpperLegL : Part.UpperLegR, Part.Hips, new Vector3(0.14f * s, 0.73f, 0f), 600f, 40f, 100f, 35f);
-                Joint(side == 0 ? Part.LowerLegL : Part.LowerLegR, side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.37f, 0f), 400f, 25f, 140f, 10f);
+                Joint(side == 0 ? Part.LowerLegL : Part.LowerLegR, side == 0 ? Part.UpperLegL : Part.UpperLegR, new Vector3(0.14f * s, 0.37f, 0f), 400f, 25f, -140f, 5f, 10f);
             }
 
             RestHipHeight = 0.84f;
@@ -302,6 +302,9 @@ namespace RagdollFight
         }
 
         void Joint(Part child, Part parent, Vector3 localAnchor, float spring, float damper, float limitX, float limitYZ)
+            => Joint(child, parent, localAnchor, spring, damper, -limitX, limitX, limitYZ);
+
+        void Joint(Part child, Part parent, Vector3 localAnchor, float spring, float damper, float lowX, float highX, float limitYZ)
         {
             var rb = bodies[(int)child];
             var j = rb.gameObject.AddComponent<ConfigurableJoint>();
@@ -313,14 +316,17 @@ namespace RagdollFight
 
             j.xMotion = j.yMotion = j.zMotion = ConfigurableJointMotion.Locked;
             j.angularXMotion = j.angularYMotion = j.angularZMotion = ConfigurableJointMotion.Limited;
-            j.lowAngularXLimit = new SoftJointLimit { limit = -limitX };
-            j.highAngularXLimit = new SoftJointLimit { limit = limitX };
+            j.lowAngularXLimit = new SoftJointLimit { limit = lowX };
+            j.highAngularXLimit = new SoftJointLimit { limit = highX };
             j.angularYLimit = new SoftJointLimit { limit = limitYZ };
             j.angularZLimit = new SoftJointLimit { limit = limitYZ };
 
             j.rotationDriveMode = RotationDriveMode.Slerp;
             baseDrive[(int)child] = new Vector2(spring, damper);
             j.slerpDrive = new JointDrive { positionSpring = spring, positionDamper = damper, maximumForce = float.MaxValue };
+            j.projectionMode = JointProjectionMode.PositionAndRotation;
+            j.projectionDistance = 0.02f;
+            j.projectionAngle = 180f;
             j.enableCollision = false;
             j.enablePreprocessing = false;
 

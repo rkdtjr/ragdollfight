@@ -12,6 +12,7 @@ import numpy as np
 from mlagents_envs.environment import UnityEnvironment
 from mlagents_envs.base_env import ActionTuple
 from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
+from mlagents_envs.side_channel.stats_side_channel import StatsSideChannel
 
 
 class OnnxPolicy:
@@ -76,6 +77,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--env", default=os.path.expanduser("~/remote/rf-proto/env/ProtoTrain.x86_64"))
     ap.add_argument("--model", required=True)
+    ap.add_argument("--opp", default="", help="optional opponent model (.pt/.onnx) for AI vs AI recording")
     ap.add_argument("--out", required=True)
     ap.add_argument("--episodes", type=int, default=5)
     ap.add_argument("--bot", default="mix", help="Fsm|Spam|Grab|Random|mix")
@@ -92,16 +94,20 @@ def main():
     os.makedirs(rec_dir, exist_ok=True)
 
     policy = TorchPolicy(args.model, args.det) if args.model.endswith(".pt") else OnnxPolicy(args.model, args.det)
+    is_pvp = bool(args.opp)
+    opp_policy = (TorchPolicy(args.opp, args.det) if args.opp.endswith(".pt") else OnnxPolicy(args.opp, args.det)) if is_pvp else None
     uses_moves = (1 if getattr(policy, "uses_moves", False) else 0) if args.moves < 0 else args.moves
 
     eng_ch = EngineConfigurationChannel()
+    stats_ch = StatsSideChannel()
     extra = [
         "-arenas", "1", "-stage", "rooftop",
         "-shaping", "0", "-pbrs", "0", "-wallCur", "0",
-        "-goalObs", str(args.goalObs), "-moves", str(uses_moves), "-mutualFall", "-0.5", "-selfplay", "0",
+        "-goalObs", str(args.goalObs), "-moves", str(uses_moves), "-mutualFall", "-0.5",
+        "-selfplay", "1.0" if is_pvp else "0",
         "-skin", "1", "-recordDir", rec_dir, "-recordFrames", "10000",
     ]
-    if args.bot.lower() != "mix":
+    if not is_pvp and args.bot.lower() != "mix":
         extra += ["-bot", args.bot]
 
     env = UnityEnvironment(
@@ -109,19 +115,22 @@ def main():
         base_port=args.port,
         seed=args.seed,
         no_graphics=False,
-        side_channels=[eng_ch],
+        side_channels=[eng_ch, stats_ch],
         additional_args=extra,
     )
     eng_ch.set_configuration_parameters(time_scale=10.0, target_frame_rate=-1)
     env.reset()
 
-    bname = list(env.behavior_specs.keys())[0]
+    bnames = sorted(env.behavior_specs.keys())
+    bname = [b for b in bnames if "team=0" in b][0] if any("team=0" in b for b in bnames) else bnames[0]
+    bname_opp = [b for b in bnames if "team=1" in b][0] if is_pvp else None
     ep = 0
     ep_steps = 0
     ep_rew = 0.0
     total_steps = 0
     wins = losses = draws = 0
-    print(f"[RecordRL] model={os.path.basename(os.path.dirname(args.model))} bot={args.bot} goalObs={args.goalObs} det={args.det}")
+    opp_lbl = os.path.basename(os.path.dirname(args.opp)) if is_pvp else args.bot
+    print(f"[RecordRL] model={os.path.basename(os.path.dirname(args.model))} vs {opp_lbl} goalObs={args.goalObs} det={args.det}")
 
     try:
         while ep < args.episodes:
@@ -144,6 +153,8 @@ def main():
                 ep_steps = 0
                 ep_rew = 0.0
                 policy.reset()
+                if opp_policy is not None:
+                    opp_policy.reset()
                 if ep >= args.episodes:
                     break
             if len(dec) > 0:
@@ -153,6 +164,14 @@ def main():
                 env.set_actions(bname, ActionTuple(discrete=act))
                 ep_steps += 1
                 total_steps += 1
+            if bname_opp is not None:
+                dec1, term1 = env.get_steps(bname_opp)
+                if len(term1) > 0:
+                    opp_policy.reset()
+                if len(dec1) > 0:
+                    obs1 = dec1.obs[0].astype(np.float32)
+                    act1 = opp_policy.act(obs1)
+                    env.set_actions(bname_opp, ActionTuple(discrete=act1))
             env.step()
     finally:
         env.close()
