@@ -85,6 +85,7 @@ namespace RagdollFight
                 if (args[i] == "-botMoveSpeed" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpm)) BotPhysique.MoveSpeedMult = bpm;
                 if (args[i] == "-botMass" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpk)) BotPhysique.MassMult = bpk;
                 if (args[i] == "-botStrength" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpst)) BotPhysique.StrengthMult = bpst;
+                if (args[i] == "-ffa") TrainingArena.FreeForAll = FighterAgent.TrainFreeForAll = args[i + 1] != "0";
                 if (args[i] == "-skills") FighterAgent.TrainWithSkills = FighterController.SkillsEnabled = args[i + 1] != "0";
                 if (args[i] == "-botSkills") BotPhysique.Headbutt = args[i + 1] != "0";
                 if (args[i] == "-jumpRushWeight" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float jw))

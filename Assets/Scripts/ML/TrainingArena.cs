@@ -28,6 +28,13 @@ namespace RagdollFight
         public Arena Arena { get; private set; }
         public FighterAgent Agent { get; private set; }
         public FighterController[] Fighters { get; } = new FighterController[2];
+        /// <summary>3인 난투 (-ffa 1): AI 1명 + 봇 2명, 마지막까지 남으면 승. 봇은 가장 가까운 상대를 노린다</summary>
+        public static bool FreeForAll;
+        /// <summary>3인 난투의 세 번째 파이터 (봇)</summary>
+        public FighterController Third { get; private set; }
+        FighterController[] ffaAll;
+        bool[] ffaOut = new bool[3];
+        int ffaEliminated;
 
         public enum Bot { Rush, Grab, Random, Fsm, JumpRush } // Fsm = 평가 전용 (가중치 0이라 학습 때는 안 나온다)
         /// <summary>판마다 상대 봇을 뽑는 비율 (Rush, Grab, Random)</summary>
@@ -58,6 +65,14 @@ namespace RagdollFight
             }
 
             if (OpponentModel == null && !selfPlay) BotPhysique.ApplyBody(Fighters[1]);
+            if (FreeForAll)
+            {
+                var rd3 = Ragdoll.Create("Fighter3", transform.position + Vector3.forward * 2f, Quaternion.identity, new Color(0.95f, 0.8f, 0.3f), transform);
+                Third = rd3.gameObject.AddComponent<FighterController>();
+                Third.Init();
+                BotPhysique.ApplyBody(Third);
+                ffaAll = new[] { Fighters[0], Fighters[1], Third };
+            }
             ResetRound();
             Agent = FighterAgent.Create(transform, this, Fighters[0], Fighters[1], model);
             if (OpponentModel != null)
@@ -73,6 +88,7 @@ namespace RagdollFight
                     if (ag == null) continue;
                     ag.approachReward = 0f;
                     ag.headbuttHitReward = ag.punchHitReward = ag.stunKoReward = ag.stunnedRingOutReward = 0f;
+                    ag.ffaEliminateReward = 0f;
                     ag.grabReward = 0f;
                     ag.pushOutReward = 0f;
                     ag.safeReturnReward = 0f;
@@ -83,6 +99,7 @@ namespace RagdollFight
         public void ResetRound()
         {
             CurrentBot = ForcedBot ?? PickBot();
+            if (FreeForAll) { ResetFreeForAll(); return; }
             if (OpponentModel == null && !selfPlay) Fighters[1].InputSource = CurrentBot switch
             {
                 Bot.Grab => new GrabBotInput(Fighters[1], Fighters[0], this),
@@ -111,6 +128,90 @@ namespace RagdollFight
             judge.Reset();
         }
 
+        IFighterInputSource MakeBot(Bot kind, FighterController self, FighterController target) => kind switch
+        {
+            Bot.Grab => new GrabBotInput(self, target, this),
+            Bot.Random => new RandomBotInput(self),
+            Bot.Fsm => new FsmBotInput(self, target, this),
+            Bot.JumpRush => new JumpRushBotInput(self, target),
+            _ => new RushBotInput(self, target),
+        };
+
+        void ResetFreeForAll()
+        {
+            // 봇 2명은 각자 종류를 뽑고, 가장 가까운 상대를 노린다 (AI도 서로도)
+            var kinds = new[] { CurrentBot, ForcedBot ?? PickBot() };
+            for (int k = 0; k < 2; k++)
+            {
+                var kind = kinds[k];
+                var self = ffaAll[k + 1];
+                self.InputSource = new NearestTargetBot(self, ffaAll, IsOut, (me, tgt) => MakeBot(kind, me, tgt));
+            }
+            // 세 명을 원 위 120도 간격에 무작위 순서로
+            float angle = Random.Range(0f, 360f);
+            int start = Random.Range(0, 3);
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 dir = Quaternion.Euler(0f, angle + 120f * ((i + start) % 3), 0f) * Vector3.right;
+                ffaAll[i].ResetFighter(transform.position + dir * spawnDistance + Vector3.up * 0.05f, Quaternion.LookRotation(-dir, Vector3.up));
+            }
+            for (int i = 0; i < 3; i++) ffaOut[i] = false;
+            ffaEliminated = 0;
+            Arena.SetRadius(arenaRadius);
+            Arena.ResetSpinner(Vector3.right);
+            Arena.ResetSweeper(Vector3.right);
+            Arena.ResetTilt();
+            TimeLeft = roundTime;
+            UpdateFfaTargets();
+        }
+
+        /// <summary>AI가 보는 상대: 가장 가까운 살아 있는 봇 = Opponent, 다른 봇 = Other</summary>
+        void UpdateFfaTargets()
+        {
+            if (Agent == null) return;
+            FighterController a = ffaOut[1] ? null : Fighters[1], b = ffaOut[2] ? null : Third;
+            Vector3 me = Fighters[0].Body[Part.Hips].position;
+            if (a != null && b != null && (b.Body[Part.Hips].position - me).sqrMagnitude < (a.Body[Part.Hips].position - me).sqrMagnitude) (a, b) = (b, a);
+            if (a == null) (a, b) = (b, null);
+            if (a == null) return;
+            Agent.Opponent = a;
+            Agent.Other = b;
+        }
+
+        void FixedUpdateFreeForAll()
+        {
+            TimeLeft -= Time.fixedDeltaTime;
+            Arena.UpdateSuddenDeath(TimeLeft, suddenDeathTime, suddenDeathMinRadius);
+            for (int i = 1; i < 3; i++)
+                if (!ffaOut[i] && IsOut(ffaAll[i]))
+                {
+                    ffaOut[i] = true; ffaEliminated++;
+                    if (!IsOut(Fighters[0])) Agent.AddReward(Agent.ffaEliminateReward);
+                }
+            UpdateFfaTargets();
+            bool aiOut = IsOut(Fighters[0]);
+            bool allBotsOut = ffaOut[1] && ffaOut[2];
+            if (!aiOut && !allBotsOut && TimeLeft > 0f) return;
+
+            int result; float reward; bool mutual = false;
+            if (aiOut && allBotsOut) { result = 0; mutual = true; reward = mutualFallReward; }
+            else if (aiOut) { result = -1; reward = -winReward; }
+            else if (allBotsOut) { result = 1; reward = winReward; }
+            else { result = 0; reward = 0f; }
+            Agent.AddReward(reward);
+            var stats = Academy.Instance.StatsRecorder;
+            stats.Add("Match/Win", result > 0 ? 1f : 0f);
+            stats.Add("Match/Loss", result < 0 ? 1f : 0f);
+            stats.Add("Match/MutualFall", mutual ? 1f : 0f);
+            stats.Add("Match/Length", roundTime - TimeLeft);
+            stats.Add("FFA/BotsOut", ffaEliminated);
+            stats.Add("FFA/Timeout", result == 0 && !mutual ? 1f : 0f);
+            episodes++;
+            TrainingManager.ReportResult(result, result > 0, mutual, roundTime - TimeLeft);
+            Agent.EndEpisode();
+            ResetRound();
+        }
+
         public Vector3 Center => transform.position;
         public float BaseRadius => arenaRadius;
         public float CurrentRadius => Arena.CurrentRadius;
@@ -135,6 +236,7 @@ namespace RagdollFight
         void FixedUpdate()
         {
             if (Agent == null) return;
+            if (FreeForAll) { FixedUpdateFreeForAll(); return; }
             TimeLeft -= Time.fixedDeltaTime;
             Arena.UpdateSuddenDeath(TimeLeft, suddenDeathTime, suddenDeathMinRadius);
 

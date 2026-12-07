@@ -57,6 +57,7 @@ uv run python summary.py myrun          # 학습 곡선 표
 | `control_more_B_stamina.yaml` / `pilot_jumprush_B_stamina.yaml` | 점프 돌진 봇 실험: 대조군 / 실험군(점프 돌진 봇 25%), 100만 스텝 |
 | `exploit_B_stamina.yaml` | 공략 AI: 보상 B · 스태미나 O 시드 1 모델(빌드 Resources의 `AI_Target`)만 상대로 100만 스텝 (`--initialize-from=x2_B_stamina_s1`) |
 | `skill_B_stamina.yaml` | 스킬(박치기) 켬, 행동 7가지, 봇도 박치기 |
+| `ffa_{A,B}_stamina.yaml` | 3인 난투 (AI 1 + 봇 2, 마지막까지 남으면 승), 관측 60, 300만 스텝 |
 | `bar_blind.yaml` / `bar_see.yaml` | 가운데 회전 막대 환경, 막대 관측 없음 / 있음 |
 | `vision_B.yaml`, `vision_B_1M.yaml` | 번외: 화면 입력 (64×64 × 2장 + 몸 감각 17) |
 | `reward_A_mf.yaml`, `reward_B_mf.yaml`, `selfplay.yaml`, `reward_B_physics*.yaml`, `selfplay_physics.yaml`, `mix.yaml`, `pilot.yaml` | **이전 코드 버전** 실험. 2×2와 직접 비교하지 말 것 |
@@ -78,6 +79,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 | `curves.py`, `sp_curves.py` | TensorBoard 기록에서 학습 곡선 추출 |
 | `speval.sh` | 셀프 플레이 단계별·AI vs AI·봇 평가 (빌드까지 함) |
 | `eval_jr.sh` | 점프 돌진 봇 실험 평가 |
+| `eval_exploit.sh` · `eval_skill.sh` · `eval_botphysique.sh` | 공략 AI · 스킬 · 봇 피지컬 평가 |
 | `queue*.sh` | 학습 여러 개를 하나씩 돌리는 예시 |
 
 경로는 환경 변수로 바꿀 수 있다: `RAGDOLL_BUILD_DIR`(기본 `%LOCALAPPDATA%/ragdollfight`), `OUT_DIR`(기본 `ml/tools_out`), `SIMPROJ`, `UNITY_EXE`.
@@ -95,6 +97,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 | `-spinner 1` · `-rim 1` · `-tilt 1` | 가운데 회전 막대 · 가장자리 막대 · 기울어지는 바닥 (`-spinnerSpeed`, `-rimPeriod`, `-tiltSpring`) |
 | `-spinnerObs 1` · `-vision 1` | 막대 관측 3개 추가(43) · 화면 입력 모드 |
 | `-botReaction S` · `-botSpeed X` · `-botMoveSpeed X` · `-botMass X` · `-botStrength X` | 봇 피지컬: 판단 간격(초) · 이동 입력 크기 · 이동 속도·몸무게·팔 힘 배율 (봇에게만) |
+| `-ffa 1` | 3인 난투: AI 1명 + 봇 2명. 봇은 가장 가까운 상대를 노림. 모델 이름에 `FFA`가 있으면 관측 60개 |
 | `-skills 1` · `-botSkills 1` | 박치기 켬 (학습 모델은 행동 7가지) · 봇도 박치기 |
 | `-opponentModel M` (학습 중) | 공략 AI 학습: 상대를 고정 모델 M으로 (평가가 아닐 때) |
 | `-recordDir DIR -recordFrames N` | 경기 화면을 PNG로 저장 (`-arenas 1`, 그래픽 필요) |
@@ -140,7 +143,7 @@ cd ml && uv run --with python-pptx --with pillow python ../docs/build_deck_v2.py
 - **스태미나 X**는 스태미나만 끈 것이 아니다. 잡은 팔 힘 배율(1.6 → 8), 들기 보조 없음, 손 빠지는 힘(6000 → 1500 N), 기어오르기 방식도 함께 다르다.
 - **ELO**는 ML-Agents가 마지막 스텝 보상 부호로 승패를 정한다. 동시 낙하와 시간 종료는 패로 계산되고 봇 상대 판도 섞이므로 실력 지표로 쓰지 말 것.
 - 셀프 플레이 저장본은 최근 5개만 남는다 (`keep_checkpoints: 5`).
-- `README.md`의 결과 절 일부는 이전 실험 기준이라 최신 결과와 다르다 (예: "보상 B가 초반에 더 빨리 배운다"는 시드 3개에서 재현되지 않음). 고칠 예정.
+- `README.md`의 "이전 코드 버전 실험" 절은 2×2 전 코드 기준이다. 최신 결과는 "결과 (최신)" 절.
 
 ## 9. 용어
 

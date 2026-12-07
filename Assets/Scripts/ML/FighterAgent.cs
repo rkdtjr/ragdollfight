@@ -24,6 +24,15 @@ namespace RagdollFight
         public const int SpinnerObservationSize = 3;
         /// <summary>스킬 모델 관측: 내 기절 게이지, 상대 기절 게이지, 상대 박치기 준비·돌진 중, 내 박치기 준비됨, 내 펀치 준비됨</summary>
         public const int SkillObservationSize = 5;
+        /// <summary>3인 난투 모델 관측: 먼 봇이 남아 있는지 + 먼 봇의 상대 관측 19개 (가까운 봇과 같은 항목)</summary>
+        public const int FfaObservationSize = 20;
+        public static bool TrainFreeForAll;
+        public static bool ModelIsFfa(Unity.InferenceEngine.ModelAsset m) => m.name.Contains("FFA");
+        public bool UsesFfa { get; private set; }
+        /// <summary>3인 난투에서 Opponent가 아닌 다른 봇 (없으면 null)</summary>
+        public FighterController Other { get; set; }
+        [Tooltip("3인 난투, 보상 B: 내가 남아 있는 동안 봇 한 명이 떨어질 때마다")]
+        public float ffaEliminateReward = 0.3f;
         /// <summary>학습할 때 막대를 관측에 넣을지 (-spinnerObs 1). 모델 추론은 파일 이름으로 정한다.</summary>
         public static bool TrainWithSpinnerObs;
         /// <summary>이름이 AI_Bar로 시작하는 모델은 막대까지 보는 43차원 모델이다.</summary>
@@ -118,7 +127,8 @@ namespace RagdollFight
             bool sees = model != null ? ModelSeesSpinner(model) : TrainWithSpinnerObs;
             bool vision = model != null ? ModelUsesVision(model) : TrainWithVision;
             bool skillObs = model != null ? ModelUsesSkills(model) : TrainWithSkills;
-            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0) + (skillObs ? SkillObservationSize : 0);
+            bool ffa = model != null ? ModelIsFfa(model) : TrainFreeForAll;
+            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0) + (skillObs ? SkillObservationSize : 0) + (ffa ? FfaObservationSize : 0);
             Camera visionCam = null;
             if (vision)
             {
@@ -147,6 +157,7 @@ namespace RagdollFight
             var agent = go.AddComponent<FighterAgent>();
             agent.Env = env;
             agent.UsesSkills = skills;
+            agent.UsesFfa = ffa;
             agent.SeesSpinner = sees;
             agent.UsesVision = vision;
             agent.visionCamera = visionCam;
@@ -235,22 +246,7 @@ namespace RagdollFight
             AddHand(s, Self.RightHand);                                       // 2
 
             // --- 상대 (19) ---
-            var oh = Opponent.Body[Part.Hips];
-            s.AddObservation(frame * (oh.position - hips.position) / 5f);     // 3
-            Vector3 oppPos = frame * (oh.position - c);
-            s.AddObservation(oppPos.x / r0);
-            s.AddObservation(oppPos.z / r0);
-            s.AddObservation(Env.EdgeDistance(Opponent) / r0);
-            s.AddObservation(frame * oh.linearVelocity / 5f);                 // 3
-            s.AddObservation(frame * Opponent.Body[Part.Chest].transform.up); // 3
-            Vector3 of = frame * Opponent.Facing;
-            s.AddObservation(of.x);
-            s.AddObservation(of.z);
-            s.AddObservation(Opponent.IsGrounded);
-            s.AddObservation(Opponent.Consciousness);
-            s.AddObservation(Opponent.Stamina);
-            s.AddObservation(Opponent.IsLifted);
-            s.AddObservation(Opponent.LeftHand.GrabbedFighter == Self || Opponent.RightHand.GrabbedFighter == Self);
+            AddOpponent(s, Opponent, hips, c, r0);
 
             // --- 경기 (2) ---
             s.AddObservation(Env.CurrentRadius / r0);
@@ -272,6 +268,15 @@ namespace RagdollFight
                 s.AddObservation(Self.HeadbuttReady ? 1f : 0f);
                 s.AddObservation(Self.PunchReady ? 1f : 0f);
             }
+
+            // --- 3인 난투 (20, 난투 모델만): 먼 봇 ---
+            if (UsesFfa)
+            {
+                // 가까운 봇 = 위의 상대 칸, 먼 봇 = 여기 (같은 19개 + 남아 있음). 떨어졌으면 0
+                s.AddObservation(Other != null ? 1f : 0f);
+                if (Other != null) AddOpponent(s, Other, Self.Body[Part.Hips], c, r0);
+                else for (int k = 0; k < 19; k++) s.AddObservation(0f);
+            }
         }
 
         void ResetSkillCounters()
@@ -279,6 +284,27 @@ namespace RagdollFight
             prevHbDealt = Self.HeadbuttHits; prevHbTaken = Opponent.HeadbuttHits;
             prevPunchDealt = Self.PunchHits; prevPunchTaken = Opponent.PunchHits;
             prevKoDealt = Opponent.StunKOs; prevKoTaken = Self.StunKOs;
+        }
+
+        /// <summary>상대 한 명의 관측 (19). 3인 난투에서는 다른 봇에도 똑같이 쓴다</summary>
+        void AddOpponent(VectorSensor s, FighterController o, Rigidbody hips, Vector3 c, float r0)
+        {
+            var oh = o.Body[Part.Hips];
+            s.AddObservation(frame * (oh.position - hips.position) / 5f);     // 3
+            Vector3 oppPos = frame * (oh.position - c);
+            s.AddObservation(oppPos.x / r0);
+            s.AddObservation(oppPos.z / r0);
+            s.AddObservation(Env.EdgeDistance(o) / r0);
+            s.AddObservation(frame * oh.linearVelocity / 5f);                 // 3
+            s.AddObservation(frame * o.Body[Part.Chest].transform.up);        // 3
+            Vector3 of = frame * o.Facing;
+            s.AddObservation(of.x);
+            s.AddObservation(of.z);
+            s.AddObservation(o.IsGrounded);
+            s.AddObservation(o.Consciousness);
+            s.AddObservation(o.Stamina);
+            s.AddObservation(o.IsLifted);
+            s.AddObservation(o.LeftHand.GrabbedFighter == Self || o.RightHand.GrabbedFighter == Self);
         }
 
         static int Delta(int now, ref int prev) { int d = Mathf.Max(0, now - prev); prev = now; return d; }
