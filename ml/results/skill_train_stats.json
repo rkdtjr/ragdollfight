@@ -1,0 +1,80 @@
+{
+ "skill_A_stamina_s1": {
+  "Match/Win_vs_Rush": 0.5740626132488251,
+  "Match/Win_vs_Grab": 0.7304119682312011,
+  "Match/Win_vs_Random": 0.8573427867889404,
+  "Skill/Headbutts": 2.574851474761963,
+  "Skill/HeadbuttHits": 1.1608875274658204,
+  "Skill/OpponentHeadbuttHits": 0.6428324091434479,
+  "Skill/Punches": 13.36894660949707,
+  "Skill/PunchHits": 4.039413022994995,
+  "Skill/StunKOsDealt": 0.4084100830554962,
+  "Skill/StunKOsTaken": 0.038768555000424386,
+  "Skill/StunnedRingOut": 0.0017132044956088067
+ },
+ "skill_A_stamina_s2": {
+  "Match/Win_vs_Rush": 0.5449226546287537,
+  "Match/Win_vs_Grab": 0.7402785754203797,
+  "Match/Win_vs_Random": 0.8533939146995544,
+  "Skill/Headbutts": 2.7882271289825438,
+  "Skill/HeadbuttHits": 1.4196393537521361,
+  "Skill/OpponentHeadbuttHits": 0.5526625394821167,
+  "Skill/Punches": 12.86562198638916,
+  "Skill/PunchHits": 3.9624452877044676,
+  "Skill/StunKOsDealt": 0.3827540063858032,
+  "Skill/StunKOsTaken": 0.04817233249545097,
+  "Skill/StunnedRingOut": 0.0010989011451601983
+ },
+ "skill_A_stamina_s3": {
+  "Match/Win_vs_Rush": 0.7003083467483521,
+  "Match/Win_vs_Grab": 0.8059605026245117,
+  "Match/Win_vs_Random": 0.8828472757339477,
+  "Skill/Headbutts": 2.2187705516815184,
+  "Skill/HeadbuttHits": 1.0780305767059326,
+  "Skill/OpponentHeadbuttHits": 0.42159172892570496,
+  "Skill/Punches": 10.380033569335938,
+  "Skill/PunchHits": 3.427195415496826,
+  "Skill/StunKOsDealt": 0.31532153964042664,
+  "Skill/StunKOsTaken": 0.02481488395482302,
+  "Skill/StunnedRingOut": 0.0015709692239761353
+ },
+ "skill_B_stamina_s1": {
+  "Match/Win_vs_Rush": 0.8822137784957885,
+  "Match/Win_vs_Grab": 0.9315795016288757,
+  "Match/Win_vs_Random": 0.8606580233573914,
+  "Skill/Headbutts": 1.5411790275573731,
+  "Skill/HeadbuttHits": 0.9101717495918273,
+  "Skill/OpponentHeadbuttHits": 0.13325088381767272,
+  "Skill/Punches": 7.957649250030517,
+  "Skill/PunchHits": 2.861339111328125,
+  "Skill/StunKOsDealt": 0.15138984382152557,
+  "Skill/StunKOsTaken": 0.008177675139158964,
+  "Skill/StunnedRingOut": 0.0018961195461452008
+ },
+ "skill_B_stamina_s2": {
+  "Match/Win_vs_Rush": 0.9131224536895752,
+  "Match/Win_vs_Grab": 0.9435069727897644,
+  "Match/Win_vs_Random": 0.8561162757873535,
+  "Skill/Headbutts": 1.7876403522491455,
+  "Skill/HeadbuttHits": 0.9243813323974609,
+  "Skill/OpponentHeadbuttHits": 0.11312727957963943,
+  "Skill/Punches": 7.161789989471435,
+  "Skill/PunchHits": 2.5526481246948243,
+  "Skill/StunKOsDealt": 0.13044216975569725,
+  "Skill/StunKOsTaken": 0.005547440014779568,
+  "Skill/StunnedRingOut": 0.0016048063337802886
+ },
+ "skill_B_stamina_s3": {
+  "Match/Win_vs_Rush": 0.8063925838470459,
+  "Match/Win_vs_Grab": 0.8843101978302002,
+  "Match/Win_vs_Random": 0.8410824871063233,
+  "Skill/Headbutts": 1.638393702507019,
+  "Skill/HeadbuttHits": 1.0433456993103027,
+  "Skill/OpponentHeadbuttHits": 0.2564915192127228,
+  "Skill/Punches": 9.301517944335938,
+  "Skill/PunchHits": 3.594518947601318,
+  "Skill/StunKOsDealt": 0.2743033868074417,
+  "Skill/StunKOsTaken": 0.011950657237321138,
+  "Skill/StunnedRingOut": 0.005114366281777621
+ }
+}

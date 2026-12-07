@@ -1,0 +1,25 @@
+skill_A_stamina_s1 Rush | RESULT skill_A_stamina_s1 vs Rush: win 110 (55.0%) loss 30 mutual 59 timeout 1 len 11.1s n=200
+skill_A_stamina_s1 Grab | RESULT skill_A_stamina_s1 vs Grab: win 142 (71.0%) loss 27 mutual 30 timeout 1 len 9.2s n=200
+skill_A_stamina_s1 Random | RESULT skill_A_stamina_s1 vs Random: win 174 (87.0%) loss 12 mutual 14 timeout 0 len 8.1s n=200
+skill_A_stamina_s1 Fsm | RESULT skill_A_stamina_s1 vs Fsm: win 160 (80.0%) loss 16 mutual 22 timeout 2 len 8.0s n=200
+skill_B_stamina_s1 Rush | RESULT skill_B_stamina_s1 vs Rush: win 187 (93.5%) loss 4 mutual 9 timeout 0 len 4.6s n=200
+skill_B_stamina_s1 Grab | RESULT skill_B_stamina_s1 vs Grab: win 193 (96.5%) loss 5 mutual 2 timeout 0 len 4.3s n=200
+skill_B_stamina_s1 Random | RESULT skill_B_stamina_s1 vs Random: win 172 (86.0%) loss 9 mutual 19 timeout 0 len 7.2s n=200
+skill_B_stamina_s1 Fsm | RESULT skill_B_stamina_s1 vs Fsm: win 191 (95.5%) loss 4 mutual 4 timeout 1 len 4.2s n=200
+skill_A_stamina_s2 Rush | RESULT skill_A_stamina_s2 vs Rush: win 114 (57.0%) loss 38 mutual 47 timeout 1 len 9.8s n=200
+skill_A_stamina_s2 Grab | RESULT skill_A_stamina_s2 vs Grab: win 130 (65.0%) loss 36 mutual 33 timeout 1 len 8.6s n=200
+skill_A_stamina_s2 Random | RESULT skill_A_stamina_s2 vs Random: win 168 (84.0%) loss 14 mutual 18 timeout 0 len 7.4s n=200
+skill_A_stamina_s2 Fsm | RESULT skill_A_stamina_s2 vs Fsm: win 152 (76.0%) loss 20 mutual 27 timeout 1 len 8.2s n=200
+skill_B_stamina_s2 Rush | RESULT skill_B_stamina_s2 vs Rush: win 187 (93.5%) loss 6 mutual 7 timeout 0 len 4.2s n=200
+skill_B_stamina_s2 Grab | RESULT skill_B_stamina_s2 vs Grab: win 196 (98.0%) loss 3 mutual 1 timeout 0 len 3.8s n=200
+skill_B_stamina_s2 Random | RESULT skill_B_stamina_s2 vs Random: win 165 (82.5%) loss 18 mutual 17 timeout 0 len 6.2s n=200
+skill_B_stamina_s2 Fsm | RESULT skill_B_stamina_s2 vs Fsm: win 193 (96.5%) loss 3 mutual 4 timeout 0 len 3.5s n=200
+skill_A_stamina_s3 Rush | RESULT skill_A_stamina_s3 vs Rush: win 146 (73.0%) loss 19 mutual 35 timeout 0 len 7.8s n=200
+skill_A_stamina_s3 Grab | RESULT skill_A_stamina_s3 vs Grab: win 163 (81.5%) loss 24 mutual 13 timeout 0 len 7.7s n=200
+skill_A_stamina_s3 Random | RESULT skill_A_stamina_s3 vs Random: win 191 (95.5%) loss 5 mutual 4 timeout 0 len 7.5s n=200
+skill_A_stamina_s3 Fsm | RESULT skill_A_stamina_s3 vs Fsm: win 169 (84.5%) loss 9 mutual 21 timeout 1 len 6.3s n=200
+skill_B_stamina_s3 Rush | RESULT skill_B_stamina_s3 vs Rush: win 168 (84.0%) loss 15 mutual 16 timeout 1 len 7.2s n=200
+skill_B_stamina_s3 Grab | RESULT skill_B_stamina_s3 vs Grab: win 178 (89.0%) loss 14 mutual 8 timeout 0 len 5.6s n=200
+skill_B_stamina_s3 Random | RESULT skill_B_stamina_s3 vs Random: win 173 (86.5%) loss 13 mutual 14 timeout 0 len 6.9s n=200
+skill_B_stamina_s3 Fsm | RESULT skill_B_stamina_s3 vs Fsm: win 187 (93.5%) loss 4 mutual 8 timeout 1 len 5.5s n=200
+ALL DONE

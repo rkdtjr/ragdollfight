@@ -14,6 +14,21 @@ EVAL, STATS, CURVES = sys.argv[1], sys.argv[2], sys.argv[3]
 SPEVAL = sys.argv[4] if len(sys.argv) > 4 else None
 SPELO = sys.argv[5] if len(sys.argv) > 5 else None
 JREVAL = sys.argv[6] if len(sys.argv) > 6 else None
+SKEVAL = sys.argv[7] if len(sys.argv) > 7 else None      # ml/results/eval_skill.txt
+SKSTAT = sys.argv[8] if len(sys.argv) > 8 else None      # ml/results/skill_train_stats.json
+BPEVAL = sys.argv[9] if len(sys.argv) > 9 else None      # ml/results/eval_botphysique.txt
+import re as _re, json as _json
+skev = {}
+if SKEVAL:
+    for ln in open(SKEVAL, encoding='utf-8'):
+        m = _re.match(r'(skill_[AB]_stamina_s\d) (\w+) \| RESULT .*win (\d+) .*loss (\d+) mutual (\d+) timeout (\d+) len ([\d.]+)s n=(\d+)', ln)
+        if m: skev[(m[1], m[2])] = dict(win=int(m[3]), loss=int(m[4]), mutual=int(m[5]), timeout=int(m[6]), len=float(m[7]), n=int(m[8]))
+skst = _json.load(open(SKSTAT, encoding='utf-8')) if SKSTAT else {}
+bpev = {}
+if BPEVAL:
+    for ln in open(BPEVAL, encoding='utf-8'):
+        m = _re.match(r'(\S+) x2_([AB])_stamina_s\d (\w+) \| RESULT .*win \d+ \(([\d.]+)%\)', ln)
+        if m: bpev.setdefault((m[1], m[2], m[3]), []).append(float(m[4]))
 MEDIA = 'C:/Users/m0105/Desktop/3-2 수업/강화학습/ragdollfight/docs/media/'
 OUT = 'C:/Users/m0105/Desktop/3-2 수업/강화학습/ragdollfight/docs/래그돌격투_2x2_실험결과.pptx'
 
@@ -209,7 +224,7 @@ def new(dark=False):
     f.solid()
     f.fore_color.rgb = NAVY if dark else WHITE
     if not dark:
-        text(s, 0.6, 7.02, 8, 0.3, '래그돌 격투 강화학습 · 1조 · 2026-12-04', size=10, color=MUTED)
+        text(s, 0.6, 7.02, 8, 0.3, '래그돌 격투 강화학습 · 1조 · 2026-12-07', size=10, color=MUTED)
         text(s, 11.73, 7.02, 1.0, 0.3, str(n), size=10, color=MUTED, align=PP_ALIGN.RIGHT)
     return s
 
@@ -225,7 +240,7 @@ s = new(dark=True)
 s.shapes.add_picture(MEDIA + 'B_stamina_Rush_poster.png', Inches(7.4), Inches(1.6), height=Inches(4.3))
 text(s, 0.7, 2.0, 6.5, 1.6, ['래그돌 격투 AI', '2×2 실험 결과'], size=40, bold=True, color=WHITE, gap=0)
 text(s, 0.7, 3.95, 6.4, 0.5, '보상 A / B  ×  스태미나 O / 스태미나 X  ·  시드 3개', size=18, color=RGBColor(0xB8, 0xC0, 0xD0))
-text(s, 0.7, 5.3, 6.4, 0.5, '강화학습 (GA3032/AK0028) 1조 · 팀 공유용 · 2026-12-04', size=14, color=MUTED)
+text(s, 0.7, 5.3, 6.4, 0.5, '강화학습 (GA3032/AK0028) 1조 · 팀 공유용 · 2026-12-07', size=14, color=MUTED)
 
 chapter(0, '게임과 학습 설정', '실험 개요 · 보상 함수 A/B · 게임 규칙 (스태미나 O/X) · 평가 상대 봇')
 
@@ -408,6 +423,18 @@ bullets(s, 0.6, 5.1, 12.1, 1.6, [
     '가운데 막대 환경에서 새로 학습한 모델 (시드 1, 막대 관측 없음/있음): 같은 환경 600판 평균 승률 93.4% / 95.0%',
     '평평한 경기장 값은 Unity 평가, 나머지 600판 값은 파이썬 평가 스크립트로 측정'], size=13, gap=5)
 
+# 2-2. 봇 피지컬
+if bpev:
+    s = new()
+    title(s, '2-2. 봇 피지컬을 올렸을 때', '1장 스태미나 O 모델(보상 A·B × 시드 3), 재학습 없음. 각 칸: 시드 3개 평균 승률, 200판씩')
+    BP = [('L0_기본', '기본 (판단 0.2초, 입력 0.85)'), ('L1_반응0.05s', '판단 0.05초'), ('L2_반응+입력1.0', '판단 0.05초 + 입력 1.0'),
+          ('L3_L2+속도1.2배', '+ 이동 속도 1.2배'), ('L4_L2+몸무게1.5배', '+ 몸무게 1.5배'), ('L5_L2+팔힘1.5배', '+ 팔 힘 1.5배'), ('L6_전부', '+ 속도·몸무게·팔 힘 모두')]
+    rows = [['봇 조건', 'A · 돌진', 'A · 밀어내기', 'A · 만능', 'B · 돌진', 'B · 밀어내기', 'B · 만능']]
+    for tag, lab in BP:
+        rows.append([lab] + [f"{mean(bpev[(tag, rw, b)]):.1f}%" if (tag, rw, b) in bpev else '–' for rw in 'AB' for b in ('Rush', 'Grab', 'Fsm')])
+    table(s, 0.6, 1.75, rows, [3.4, 1.45, 1.45, 1.45, 1.45, 1.45, 1.48], size=12, row_h=0.5, bold_first_col=True)
+    text(s, 0.6, 6.0, 12.1, 0.6, '"+"는 바로 위 "판단 0.05초 + 입력 1.0"에 더한 것. 몸무게 배율은 관절 힘도 같은 배율로 키움. 봇에게만 적용', size=11, color=MUTED)
+
 chapter(3, '셀프 플레이', '1장의 시드 1 모델 4개에서 이어서, 자기 자신(과거 버전 포함)과 대결하며 300만 스텝')
 
 # 3-0. 셀프 플레이 설정
@@ -530,7 +557,61 @@ for key, lab, models in JR_GROUPS:
 table(s, 0.6, 1.75, rows, [2.9, 1.7, 2.0, 1.2, 2.3, 2.03], size=12, row_h=0.46, bold_first_col=True)
 text(s, 0.6, 6.5, 12.1, 0.35, '시간 비율 = AI의 판단 시점(0.05초마다) 중 해당 상태였던 비율', size=11, color=MUTED)
 
-chapter(5, '번외: 화면 입력 (비전)', '위에서 내려다본 화면을 입력으로 받는 모델')
+chapter(5, '스킬: 박치기 · 펀치 · 기절 게이지', '새 행동 2개(박치기, 펀치)와 기절 게이지를 넣고, 보상 A vs 보상 B(스킬 사건 보상 포함)를 시드 3개씩 300만 스텝 학습')
+
+# 5-1. 스킬 설정
+s = new()
+title(s, '5-1. 스킬과 학습 설정', '모두 스태미나 O. 스킬 모드에서는 스태미나 회복이 절반')
+rows = [['스킬', '동작', '맞히면', '쿨다운 · 스태미나']]
+rows.append(['박치기', '준비 자세 0.25초(머리를 뒤로) → 몸 전체 돌진. 서로 2 m 떨어져도 닿음', '상대 1초 기절(잡은 손 풀림) + 약 3 m 밀려남', '2초 · 0.2'])
+rows.append(['펀치', '양팔을 번갈아 앞으로 뻗음', '상대 기절 게이지 +0.35, 조금 밀려남', '0.5초 · 0.08'])
+rows.append(['기절 게이지', '초당 0.15씩 줄어듦', '1이 되면 1.5초 기절(잡은 손 풀림)', '–'])
+table(s, 0.6, 1.75, rows, [1.6, 5.0, 3.6, 1.93], size=12, row_h=0.55, bold_first_col=True)
+rows = [['보상 항목 (사건마다 1번)', '보상 A', '보상 B']]
+rows.append(['승 / 패 / 동시 낙하 / 시간 벌점', '같음', '같음'])
+rows.append(['1장 보상 B의 유도 보상 (접근·잡기·밀기·안전 복귀)', '없음', '있음'])
+rows.append(['박치기 맞힘 / 맞음', '없음', '+0.1 / −0.1'])
+rows.append(['펀치 맞힘 / 맞음', '없음', '+0.03 / −0.03'])
+rows.append(['상대 기절시킴 / 내가 기절', '없음', '+0.15 / −0.15'])
+rows.append(['기절한 상대를 링아웃', '없음', '+0.2'])
+table(s, 0.6, 3.95, rows, [6.5, 2.8, 2.83], size=12, row_h=0.33, bold_first_col=True)
+text(s, 0.6, 6.4, 12.1, 0.4, '행동 8가지 (1장 6가지 + 박치기 + 펀치) · 관측 45개 (1장 40개 + 내·상대 기절 게이지, 상대 박치기 중, 내 박치기·펀치 준비됨) · 학습 상대 봇 중 돌진·밀어내기 봇도 가까우면 박치기·펀치 사용', size=11, color=MUTED)
+
+# 5-2. 봇 상대 승률
+s = new()
+title(s, '5-2. 봇 상대 승률', '각 칸: 시드 3개 평균 (최저–최고), 봇마다 200판. 돌진·밀어내기 봇은 스킬 사용, 무작위·만능 봇은 사용 안 함')
+SK_BOTS = [('Rush', '돌진'), ('Grab', '밀어내기'), ('Random', '무작위'), ('Fsm', '만능 (학습 때 안 만남)')]
+rows = [['보상'] + [lab for _, lab in SK_BOTS]]
+for rw in 'AB':
+    cells = [f'보상 {rw}']
+    for b, _ in SK_BOTS:
+        v = [skev[(f'skill_{rw}_stamina_s{sd}', b)]['win'] / skev[(f'skill_{rw}_stamina_s{sd}', b)]['n'] * 100 for sd in (1, 2, 3) if (f'skill_{rw}_stamina_s{sd}', b) in skev]
+        cells.append(f'{mean(v):.1f}% ({min(v):.0f}–{max(v):.0f})' if v else '–')
+    rows.append(cells)
+table(s, 0.6, 1.75, rows, [1.8, 2.6, 2.6, 2.6, 2.53], size=13, row_h=0.5, bold_first_col=True)
+rows = [['보상 · 봇 (시드 3개 합계 600판)', '승', '동시 낙하', '시간 종료', '패', '판 길이']]
+for rw in 'AB':
+    for b, lab in SK_BOTS:
+        rs = [skev[(f'skill_{rw}_stamina_s{sd}', b)] for sd in (1, 2, 3) if (f'skill_{rw}_stamina_s{sd}', b) in skev]
+        if not rs:
+            rows.append([f'보상 {rw} · {lab.split(" (")[0]}', '–', '–', '–', '–', '–']); continue
+        rows.append([f'보상 {rw} · {lab.split(" (")[0]}'] + [str(sum(x[k] for x in rs)) for k in ('win', 'mutual', 'timeout', 'loss')] + [f'{mean([x["len"] for x in rs]):.1f}초'])
+table(s, 0.6, 3.6, rows, [4.2, 1.5, 1.6, 1.6, 1.5, 1.73], size=11, row_h=0.34, bold_first_col=True)
+
+# 5-3. 스킬 사용 (학습 기록)
+s = new()
+title(s, '5-3. 스킬 사용 (학습 기록)', '학습 마지막 50만 스텝 평균, 한 판당 횟수. 학습 중 행동(무작위성 포함) 기준')
+rows = [['모델', '박치기 사용', '박치기 맞힘', '봇 박치기에 맞음', '펀치 사용', '펀치 맞힘', '기절시킴', '기절당함', '기절 상대 링아웃']]
+for rw in 'AB':
+    for sd in (1, 2, 3):
+        d = skst.get(f'skill_{rw}_stamina_s{sd}')
+        if not d:
+            rows.append([f'보상 {rw} · 시드 {sd}'] + ['–'] * 8); continue
+        rows.append([f'보상 {rw} · 시드 {sd}'] + [f'{d[k]:.2f}' for k in ('Skill/Headbutts', 'Skill/HeadbuttHits', 'Skill/OpponentHeadbuttHits', 'Skill/Punches', 'Skill/PunchHits', 'Skill/StunKOsDealt', 'Skill/StunKOsTaken')] + [f"{d['Skill/StunnedRingOut'] * 100:.0f}%"])
+table(s, 0.6, 1.75, rows, [1.85, 1.3, 1.3, 1.55, 1.25, 1.25, 1.2, 1.2, 1.23], size=11, row_h=0.5, bold_first_col=True)
+text(s, 0.6, 5.5, 12.1, 0.4, '"봇 박치기에 맞음" = 학습 상대 봇(돌진·밀어내기)의 박치기에 맞은 횟수. "기절 상대 링아웃" = 전체 판 중, 상대가 기절한 상태로 떨어져 AI가 이긴 판의 비율', size=11, color=MUTED)
+
+chapter(6, '번외: 화면 입력 (비전)', '위에서 내려다본 화면을 입력으로 받는 모델')
 
 # 14. 비전
 s = new()
@@ -549,17 +630,20 @@ bullets(s, 0.6, 4.75, 12.1, 2.1, [
 JR_STATUS = '완료 · 평가 완료' if all((m, 'Fsm') in jr for _, _, ms in JR_GROUPS for m in ms) else ('일부 완료' if jr else '안 함')
 SP_STATUS = '완료 · 평가 완료' if len(sp) >= 40 else ('평가 일부' if sp else '진행 중')
 s = new()
-title(s, '진행 상황', '셀프 플레이 평가 결과 반영 시점 기준')
+title(s, '진행 상황', '스킬 실험 평가 반영 시점 기준')
 rows = [['항목', '상태'],
         ['2×2 학습 (조건 4개 × 시드 3개, 300만 스텝)', '완료 (12개)'],
         ['2×2 평가 (봇 4종 × 200판)', '완료'],
         ['행동 통계 (돌진·만능 봇 × 100판)', '완료'],
         ['셀프 플레이: 조건 4개의 시드 1 모델에서 이어서 300만 스텝 (경기장 절반 AI vs AI)', SP_STATUS],
         ['점프 돌진 봇 실험 (대조군·실험군 × 시드 3개, +100만 스텝)', JR_STATUS],
+        ['봇 피지컬 단계별 평가 (재학습 없음)', '완료' if bpev else '안 함'],
+        ['스킬 (박치기·펀치) 보상 A vs B, 시드 3개 · 300만 스텝', ('완료 · 평가 완료' if len(skev) >= 24 else '학습 완료 · 평가 일부') if skst else '안 함'],
+        ['공략 AI (보상 B 시드 1 모델만 상대로 100만 스텝)', '학습 완료 · 평가 안 함'],
         ['비전 모델 재학습 (수정한 빌드)', '안 함'],
         ['스태미나만 끄고 다른 설정은 그대로 둔 비교', '안 함'],
-        ['README 정리 · 커밋 · 푸시', '안 함']]
-table(s, 0.6, 1.8, rows, [8.6, 3.53], size=14, row_h=0.56, bold_first_col=False)
+        ['README 정리', '안 함']]
+table(s, 0.6, 1.7, rows, [8.6, 3.53], size=12, row_h=0.39, bold_first_col=False)
 
 prs.save(OUT)
 print('saved', OUT, n, 'slides')

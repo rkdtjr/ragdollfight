@@ -130,7 +130,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 ```bash
 cd ml && uv run --with python-pptx --with pillow python ../docs/build_deck_v2.py \
   results/eval_2x2_and_vision.txt results/stats_behavior.jsonl results/curves_2x2.json \
-  results/eval_selfplay.txt results/selfplay_elo.json results/eval_jumprush.jsonl
+  results/eval_selfplay.txt results/selfplay_elo.json results/eval_jumprush.jsonl \n  results/eval_skill.txt results/skill_train_stats.json results/eval_botphysique.txt
 ```
 
 ## 8. 결과를 다룰 때 주의
