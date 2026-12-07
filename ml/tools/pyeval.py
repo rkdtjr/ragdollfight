@@ -15,7 +15,7 @@ sess = ort.InferenceSession(model, providers=['CPUExecutionProvider'])
 obs_names = sorted(i.name for i in sess.get_inputs() if i.name.startswith('obs_'))
 dim = {i.name: tuple(i.shape[1:]) for i in sess.get_inputs()}
 eng, stats = EngineConfigurationChannel(), StatsSideChannel()
-env = UnityEnvironment(os.path.join(os.environ.get('RAGDOLL_BUILD_DIR', os.path.join(os.environ['LOCALAPPDATA'], 'ragdollfight')), exe, 'RagdollTrain'), worker_id=0, base_port=5055, seed=seed,
+env = UnityEnvironment(os.path.join(os.environ.get('RAGDOLL_BUILD_DIR', os.path.join(os.environ['LOCALAPPDATA'], 'ragdollfight')), exe, 'RagdollTrain'), worker_id=int(os.environ.get('EVAL_WORKER', '0')), base_port=5055, seed=seed,
                        no_graphics='-vision' not in extra, side_channels=[eng, stats], timeout_wait=120,
                        additional_args=['-arenas', '8', '-rules', 'stamina', '-spinnerObs', sees, '-bot', bot] + extra)
 eng.set_configuration_parameters(time_scale=20)

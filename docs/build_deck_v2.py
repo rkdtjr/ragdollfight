@@ -17,6 +17,8 @@ JREVAL = sys.argv[6] if len(sys.argv) > 6 else None
 SKEVAL = sys.argv[7] if len(sys.argv) > 7 else None      # ml/results/eval_skill.txt
 SKSTAT = sys.argv[8] if len(sys.argv) > 8 else None      # ml/results/skill_train_stats.json
 BPEVAL = sys.argv[9] if len(sys.argv) > 9 else None      # ml/results/eval_botphysique.txt
+EXEVAL = sys.argv[10] if len(sys.argv) > 10 else None    # ml/results/eval_exploit.txt
+FFAEVAL = sys.argv[11] if len(sys.argv) > 11 else None   # ml/results/eval_ffa.txt
 import re as _re, json as _json
 skev = {}
 if SKEVAL:
@@ -611,7 +613,66 @@ for rw in 'AB':
 table(s, 0.6, 1.75, rows, [1.85, 1.3, 1.3, 1.55, 1.25, 1.25, 1.2, 1.2, 1.23], size=11, row_h=0.5, bold_first_col=True)
 text(s, 0.6, 5.5, 12.1, 0.4, '"봇 박치기에 맞음" = 학습 상대 봇(돌진·밀어내기)의 박치기에 맞은 횟수. "기절 상대 링아웃" = 전체 판 중, 상대가 기절한 상태로 떨어져 AI가 이긴 판의 비율', size=11, color=MUTED)
 
-chapter(6, '번외: 화면 입력 (비전)', '위에서 내려다본 화면을 입력으로 받는 모델')
+# ── 6장 공략 AI ──
+import re as _re2
+exev = {}
+if EXEVAL:
+    for ln in open(EXEVAL, encoding='utf-8'):
+        m = _re2.match(r'(\w+) \| RESULT .*win (\d+) .*loss (\d+) mutual (\d+) timeout (\d+) len ([\d.]+)s n=(\d+)', ln)
+        if m: exev[m[1]] = dict(win=int(m[2]), loss=int(m[3]), mutual=int(m[4]), timeout=int(m[5]), len=float(m[6]), n=int(m[7]))
+if exev:
+    chapter(6, '공략 AI', '1장 보상 B · 스태미나 O 시드 1 모델(대상)을 고정해 두고, 그 모델만 상대로 100만 스텝 학습한 AI')
+    s = new()
+    title(s, '6-1. 공략 AI vs 대상 모델', '200판씩. 공략 AI는 대상 모델에서 시작해 대상 모델만 상대로 학습')
+    pct = lambda d, k: f"{d[k] / d['n'] * 100:.1f}%"
+    rows = [['대결', '승', '패', '동시 낙하', '시간 종료', '판 길이']]
+    for key, lab in [('exploit_vs_target', '공략 AI vs 대상 모델'), ('target_vs_target', '대상 모델 vs 대상 모델 (기준)'), ('seed2_vs_target', '보상 B 시드 2 vs 대상 모델')]:
+        if key in exev:
+            d = exev[key]; rows.append([lab, pct(d, 'win'), pct(d, 'loss'), pct(d, 'mutual'), pct(d, 'timeout'), f"{d['len']:.1f}초"])
+    table(s, 0.6, 1.75, rows, [4.6, 1.5, 1.5, 1.5, 1.5, 1.53], size=14, row_h=0.6, bold_first_col=True)
+    rows = [['공략 AI vs 봇', '돌진', '밀어내기', '무작위', '만능']]
+    rows.append(['승률'] + [pct(exev[f'exploit_vs_{b}'], 'win') if f'exploit_vs_{b}' in exev else '–' for b in ('Rush', 'Grab', 'Random', 'Fsm')])
+    table(s, 0.6, 4.6, rows, [3.0, 2.28, 2.28, 2.28, 2.29], size=14, row_h=0.55, bold_first_col=True)
+    text(s, 0.6, 6.0, 12.1, 0.5, '대상 모델의 봇 상대 승률(1장): 돌진 98.0% · 밀어내기 99.5% · 무작위 95.5% · 만능 97.5%', size=12, color=MUTED)
+
+# ── 7장 3인 난투 ──
+ffev = {}
+if FFAEVAL:
+    for ln in open(FFAEVAL, encoding='utf-8'):
+        m = _re2.match(r'(ffa_[AB]_stamina_s\d) (\w+) \| RESULT .*win (\d+) .*loss (\d+) mutual (\d+) timeout (\d+) len ([\d.]+)s n=(\d+)', ln)
+        if m: ffev[(m[1], m[2])] = dict(win=int(m[3]), loss=int(m[4]), mutual=int(m[5]), timeout=int(m[6]), len=float(m[7]), n=int(m[8]))
+if ffev:
+    chapter(7, '3인 난투', 'AI 1명 + 봇 2명, 마지막까지 남으면 승. 보상 A vs B, 시드 3개 · 300만 스텝 (스태미나 O)')
+    s = new()
+    title(s, '7-1. 3인 난투 설정', '스태미나 O. 1:1과 같은 경기장·규칙, 시작 위치는 원 위 120도 간격 무작위')
+    rows = [['항목', '내용']]
+    rows.append(['승패', '봇 2명이 모두 떨어지고 AI가 남으면 승 · AI가 떨어지면 패 · 셋 다 떨어지면 동시 낙하 · 30초가 지나면 시간 종료'])
+    rows.append(['봇', '0.5초마다 가장 가까운 상대(AI든 다른 봇이든)를 목표로 정함. 학습 때 봇 종류는 1:1과 같은 비율(돌진 40 · 밀어내기 40 · 무작위 20%)로 봇마다 따로 뽑음'])
+    rows.append(['관측 60개', '1장 40개(나 19 · 가까운 봇 19 · 경기 2) + 먼 봇 20개(가까운 봇과 같은 19개 + 남아 있음). 칸은 거리순'])
+    rows.append(['행동', '1장과 같음 (6가지)'])
+    rows.append(['보상 A', '승 +1 · 패 −1 · 동시 낙하 −0.5 · 시간 벌점'])
+    rows.append(['보상 B', '보상 A + 1장 유도 보상(가까운 봇 기준) + 내가 남아 있는 동안 봇이 떨어질 때마다 +0.3'])
+    table(s, 0.6, 1.75, rows, [2.2, 9.93], size=13, row_h=0.62, bold_first_col=True)
+    s = new()
+    title(s, '7-2. 3인 난투 승률', '평가: 두 봇을 같은 종류로 고정, 200판씩. 각 칸: 시드 평균 (최저–최고)')
+    FB = [('Rush', '돌진 ×2'), ('Grab', '밀어내기 ×2'), ('Random', '무작위 ×2'), ('Fsm', '만능 ×2 (학습 때 안 만남)')]
+    rows = [['보상'] + [lab for _, lab in FB]]
+    for rw in 'AB':
+        cells = [f'보상 {rw}']
+        for b, _ in FB:
+            v = [ffev[(f'ffa_{rw}_stamina_s{sd}', b)]['win'] / 2 for sd in (1, 2, 3) if (f'ffa_{rw}_stamina_s{sd}', b) in ffev]
+            cells.append((f'{mean(v):.1f}% ({min(v):.0f}–{max(v):.0f})' if len(v) > 1 else f'{v[0]:.1f}%') if v else '–')
+        rows.append(cells)
+    table(s, 0.6, 1.75, rows, [1.8, 2.6, 2.6, 2.6, 2.53], size=13, row_h=0.5, bold_first_col=True)
+    rows = [['보상 · 봇 (시드 합계)', '판 수', '승', '패', '동시 낙하', '시간 종료', '판 길이']]
+    for rw in 'AB':
+        for b, lab in FB:
+            rs = [ffev[(f'ffa_{rw}_stamina_s{sd}', b)] for sd in (1, 2, 3) if (f'ffa_{rw}_stamina_s{sd}', b) in ffev]
+            if not rs: continue
+            rows.append([f'보상 {rw} · {lab.split(" (")[0]}', str(sum(x['n'] for x in rs))] + [str(sum(x[k] for x in rs)) for k in ('win', 'loss', 'mutual', 'timeout')] + [f'{mean([x["len"] for x in rs]):.1f}초'])
+    table(s, 0.6, 3.4, rows, [3.6, 1.3, 1.4, 1.4, 1.5, 1.5, 1.43], size=11, row_h=0.34, bold_first_col=True)
+
+chapter(8 if ffev else (7 if exev else 6), '번외: 화면 입력 (비전)', '위에서 내려다본 화면을 입력으로 받는 모델')
 
 # 14. 비전
 s = new()
@@ -630,7 +691,7 @@ bullets(s, 0.6, 4.75, 12.1, 2.1, [
 JR_STATUS = '완료 · 평가 완료' if all((m, 'Fsm') in jr for _, _, ms in JR_GROUPS for m in ms) else ('일부 완료' if jr else '안 함')
 SP_STATUS = '완료 · 평가 완료' if len(sp) >= 40 else ('평가 일부' if sp else '진행 중')
 s = new()
-title(s, '진행 상황', '스킬 실험 평가 반영 시점 기준')
+title(s, '진행 상황', '3인 난투 평가 반영 시점 기준')
 rows = [['항목', '상태'],
         ['2×2 학습 (조건 4개 × 시드 3개, 300만 스텝)', '완료 (12개)'],
         ['2×2 평가 (봇 4종 × 200판)', '완료'],
@@ -639,10 +700,10 @@ rows = [['항목', '상태'],
         ['점프 돌진 봇 실험 (대조군·실험군 × 시드 3개, +100만 스텝)', JR_STATUS],
         ['봇 피지컬 단계별 평가 (재학습 없음)', '완료' if bpev else '안 함'],
         ['스킬 (박치기·펀치) 보상 A vs B, 시드 3개 · 300만 스텝', ('완료 · 평가 완료' if len(skev) >= 24 else '학습 완료 · 평가 일부') if skst else '안 함'],
-        ['공략 AI (보상 B 시드 1 모델만 상대로 100만 스텝)', '학습 완료 · 평가 안 함'],
-        ['비전 모델 재학습 (수정한 빌드)', '안 함'],
-        ['스태미나만 끄고 다른 설정은 그대로 둔 비교', '안 함'],
-        ['README 정리', '안 함']]
+        ['공략 AI (보상 B 시드 1 모델만 상대로 100만 스텝)', '완료 · 평가 완료' if exev else '학습 완료 · 평가 안 함'],
+        ['3인 난투 보상 A vs B, 시드 3개 · 300만 스텝', '완료 · 평가 완료' if len(ffev) >= 24 else (f'평가 {len(ffev)}/24' if ffev else '진행 중')],
+        ['README 정리', '완료'],
+        ['비전 모델 재학습 (수정한 빌드)', '안 함 (제외)']]
 table(s, 0.6, 1.7, rows, [8.6, 3.53], size=12, row_h=0.39, bold_first_col=False)
 
 prs.save(OUT)

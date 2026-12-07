@@ -79,7 +79,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 | `curves.py`, `sp_curves.py` | TensorBoard 기록에서 학습 곡선 추출 |
 | `speval.sh` | 셀프 플레이 단계별·AI vs AI·봇 평가 (빌드까지 함) |
 | `eval_jr.sh` | 점프 돌진 봇 실험 평가 |
-| `eval_exploit.sh` · `eval_skill.sh` · `eval_botphysique.sh` | 공략 AI · 스킬 · 봇 피지컬 평가 |
+| `eval_exploit.sh` · `eval_skill.sh` · `eval_botphysique.sh` · `eval_ffa.sh` | 공략 AI · 스킬 · 봇 피지컬 · 3인 난투 평가. `pyeval.py`는 `EVAL_WORKER=N`으로 포트를 바꿔 여러 개를 동시에 돌릴 수 있다 |
 | `queue*.sh` | 학습 여러 개를 하나씩 돌리는 예시 |
 
 경로는 환경 변수로 바꿀 수 있다: `RAGDOLL_BUILD_DIR`(기본 `%LOCALAPPDATA%/ragdollfight`), `OUT_DIR`(기본 `ml/tools_out`), `SIMPROJ`, `UNITY_EXE`.
@@ -134,7 +134,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 cd ml && uv run --with python-pptx --with pillow python ../docs/build_deck_v2.py \
   results/eval_2x2_and_vision.txt results/stats_behavior.jsonl results/curves_2x2.json \
   results/eval_selfplay.txt results/selfplay_elo.json results/eval_jumprush.jsonl \
-  results/eval_skill.txt results/skill_train_stats.json results/eval_botphysique.txt
+  results/eval_skill.txt results/skill_train_stats.json results/eval_botphysique.txt \n  results/eval_exploit.txt results/eval_ffa.txt
 ```
 
 ## 8. 결과를 다룰 때 주의
