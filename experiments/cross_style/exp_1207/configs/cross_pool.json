@@ -1,0 +1,88 @@
+{
+  "runs": [
+    {
+      "run_id": "cross_d_s1",
+      "seed": 1,
+      "track": "d",
+      "init": "duel_init",
+      "config_sha256": "31BFD486F9F15689DA11F86093D71BF7909CD5CC58BF802D03C4D7037564AB9F"
+    },
+    {
+      "run_id": "cross_a_s1",
+      "seed": 1,
+      "track": "a",
+      "init": "src_skill_exploit_s2",
+      "config_sha256": "3ACF467F4A5186887CAAF1221C2E9F15B659B982F8A0DB76E3769B36FA7D1304"
+    },
+    {
+      "run_id": "cross_b_s1",
+      "seed": 1,
+      "track": "b",
+      "init": "src_defend_pure",
+      "config_sha256": "8963631FAC28D92BB0446AC995E8E974AF12172168EE4F04F548AE5408E3F157"
+    },
+    {
+      "run_id": "cross_c_s1",
+      "seed": 1,
+      "track": "c",
+      "init": "graft_c",
+      "config_sha256": "2E2B0EBB092EE40CAB66296A381420242C37A4D485CC42886C11AF239E1C95AE"
+    },
+    {
+      "run_id": "cross_d_s2",
+      "seed": 2,
+      "track": "d",
+      "init": "duel_init",
+      "config_sha256": "31BFD486F9F15689DA11F86093D71BF7909CD5CC58BF802D03C4D7037564AB9F"
+    },
+    {
+      "run_id": "cross_a_s2",
+      "seed": 2,
+      "track": "a",
+      "init": "src_skill_exploit_s2",
+      "config_sha256": "3ACF467F4A5186887CAAF1221C2E9F15B659B982F8A0DB76E3769B36FA7D1304"
+    },
+    {
+      "run_id": "cross_b_s2",
+      "seed": 2,
+      "track": "b",
+      "init": "src_defend_pure",
+      "config_sha256": "8963631FAC28D92BB0446AC995E8E974AF12172168EE4F04F548AE5408E3F157"
+    },
+    {
+      "run_id": "cross_c_s2",
+      "seed": 2,
+      "track": "c",
+      "init": "graft_c",
+      "config_sha256": "2E2B0EBB092EE40CAB66296A381420242C37A4D485CC42886C11AF239E1C95AE"
+    },
+    {
+      "run_id": "cross_d_s3",
+      "seed": 3,
+      "track": "d",
+      "init": "duel_init",
+      "config_sha256": "31BFD486F9F15689DA11F86093D71BF7909CD5CC58BF802D03C4D7037564AB9F"
+    },
+    {
+      "run_id": "cross_a_s3",
+      "seed": 3,
+      "track": "a",
+      "init": "src_skill_exploit_s2",
+      "config_sha256": "3ACF467F4A5186887CAAF1221C2E9F15B659B982F8A0DB76E3769B36FA7D1304"
+    },
+    {
+      "run_id": "cross_b_s3",
+      "seed": 3,
+      "track": "b",
+      "init": "src_defend_pure",
+      "config_sha256": "8963631FAC28D92BB0446AC995E8E974AF12172168EE4F04F548AE5408E3F157"
+    },
+    {
+      "run_id": "cross_c_s3",
+      "seed": 3,
+      "track": "c",
+      "init": "graft_c",
+      "config_sha256": "2E2B0EBB092EE40CAB66296A381420242C37A4D485CC42886C11AF239E1C95AE"
+    }
+  ]
+}
