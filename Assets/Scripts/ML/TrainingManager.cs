@@ -26,6 +26,8 @@ namespace RagdollFight
         public static bool Shaping = true;
         public static float MutualFallReward = -0.5f;
         public static float SelfPlayRatio = 0f;
+        /// <summary>-opponentModel로 학습할 때 고정 모델을 상대하는 경기장 비율 (-opponentRatio, 기본 1 = 전부). 나머지 경기장은 봇 상대</summary>
+        public static float OpponentRatio = 1f;
 
         static string recordDir;
         static int recordFrames = 600;
@@ -80,6 +82,7 @@ namespace RagdollFight
                 if (args[i] == "-rules" && System.Enum.TryParse(args[i + 1], true, out RuleSet rs)) FighterController.Rules = rs;
                 if (args[i] == "-selfplay" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float sp)) SelfPlayRatio = sp;
                 if (args[i] == "-opponentModel") opponentModelName = args[i + 1];
+                if (args[i] == "-opponentRatio" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float opr)) OpponentRatio = opr;
                 if (args[i] == "-botReaction" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpr)) BotPhysique.Reaction = bpr;
                 if (args[i] == "-botSpeed" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bps)) BotPhysique.InputSpeed = bps;
                 if (args[i] == "-botMoveSpeed" && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bpm)) BotPhysique.MoveSpeedMult = bpm;
@@ -118,7 +121,7 @@ namespace RagdollFight
             {
                 // 공략 AI 학습: 상대(P2)는 고정된 모델이 조종하고, 학습하는 AI(P1)는 그 모델만 상대한다
                 TrainingArena.OpponentModel = Resources.Load<Unity.InferenceEngine.ModelAsset>(opponentModelName);
-                Debug.Log($"[Exploit] training against fixed model {opponentModelName} (found={TrainingArena.OpponentModel != null})");
+                Debug.Log($"[Exploit] training against fixed model {opponentModelName} (found={TrainingArena.OpponentModel != null}) ratio={OpponentRatio}");
                 if (TrainingArena.OpponentModel == null) { Application.Quit(1); return; }
             }
 
@@ -130,6 +133,7 @@ namespace RagdollFight
                 go.transform.position = new Vector3((k % cols) * spacing, 0f, (k / cols) * spacing);
                 var ta = go.AddComponent<TrainingArena>();
                 ta.selfPlay = k < selfPlayArenas;
+                ta.useOpponentModel = evalGames > 0 || k < Mathf.RoundToInt(arenaCount * OpponentRatio);
                 ta.Build(model);
             }
 

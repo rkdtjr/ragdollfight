@@ -56,6 +56,7 @@ uv run python summary.py myrun          # 학습 곡선 표
 | `x2sp_*.yaml` | 셀프 플레이 (경기장 절반 AI vs AI), 2×2 시드 1 모델에서 이어서 |
 | `control_more_B_stamina.yaml` / `pilot_jumprush_B_stamina.yaml` | 점프 돌진 봇 실험: 대조군 / 실험군(점프 돌진 봇 25%), 100만 스텝 |
 | `exploit_B_stamina.yaml` | 공략 AI: 보상 B · 스태미나 O 시드 1 모델(빌드 Resources의 `AI_Target`)만 상대로 100만 스텝 (`--initialize-from=x2_B_stamina_s1`) |
+| `harden_B_stamina.yaml` / `exploit2_B_stamina.yaml` | 공략 대응: 대상 모델에서 이어서 경기장 절반은 공략 AI(`AI_Exploit`), 절반은 봇 상대로 100만 스텝 → 보강 모델(`AI_Hard`)만 상대로 새 공략 AI 100만 스텝 (`ml/tools/queue_harden.sh`, 결과 `results/eval_harden*.txt`) |
 | `skill_B_stamina.yaml` | 스킬(박치기) 켬, 행동 7가지, 봇도 박치기 |
 | `ffa_{A,B}_stamina.yaml` | 3인 난투 (AI 1 + 봇 2, 마지막까지 남으면 승), 관측 60, 300만 스텝 |
 | `bar_blind.yaml` / `bar_see.yaml` | 가운데 회전 막대 환경, 막대 관측 없음 / 있음 |
@@ -100,6 +101,7 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 | `-ffa 1` | 3인 난투: AI 1명 + 봇 2명. 봇은 가장 가까운 상대를 노림. 모델 이름에 `FFA`가 있으면 관측 60개 |
 | `-skills 1` · `-botSkills 1` | 박치기 켬 (학습 모델은 행동 7가지) · 봇도 박치기 |
 | `-opponentModel M` (학습 중) | 공략 AI 학습: 상대를 고정 모델 M으로 (평가가 아닐 때) |
+| `-opponentRatio R` | 고정 모델 상대 경기장 비율 (기본 1, 나머지는 봇 상대) |
 | `-recordDir DIR -recordFrames N` | 경기 화면을 PNG로 저장 (`-arenas 1`, 그래픽 필요) |
 
 ## 6. 코드 지도
@@ -134,7 +136,8 @@ RagdollTrain.exe ... -model 모델1 -opponentModel 모델2      # AI vs AI (모�
 cd ml && uv run --with python-pptx --with pillow python ../docs/build_deck_v2.py \
   results/eval_2x2_and_vision.txt results/stats_behavior.jsonl results/curves_2x2.json \
   results/eval_selfplay.txt results/selfplay_elo.json results/eval_jumprush.jsonl \
-  results/eval_skill.txt results/skill_train_stats.json results/eval_botphysique.txt \n  results/eval_exploit.txt results/eval_ffa.txt
+  results/eval_skill.txt results/skill_train_stats.json results/eval_botphysique.txt \
+  results/eval_exploit.txt results/eval_ffa.txt
 ```
 
 ## 8. 결과를 다룰 때 주의

@@ -44,6 +44,9 @@ namespace RagdollFight
         /// <summary>AI vs AI 평가: 상대(P2)도 이 모델로 조종한다 (null = 봇)</summary>
         public static Unity.InferenceEngine.ModelAsset OpponentModel;
         FighterAgent opponentAgent;
+        /// <summary>이 경기장이 고정 모델 상대를 쓰는지. -opponentRatio R로 일부 경기장만 고정 모델, 나머지는 봇 상대로 학습할 수 있다</summary>
+        [HideInInspector] public bool useOpponentModel = true;
+        Unity.InferenceEngine.ModelAsset OppModel => useOpponentModel ? OpponentModel : null;
         /// <summary>셀프 플레이 경기장: 상대(P2)도 학습 중인 같은 정책(다른 팀)이 조종한다</summary>
         [HideInInspector] public bool selfPlay;
         public Bot CurrentBot { get; private set; }
@@ -64,7 +67,7 @@ namespace RagdollFight
                 Fighters[i] = fc;
             }
 
-            if (OpponentModel == null && !selfPlay) BotPhysique.ApplyBody(Fighters[1]);
+            if (OppModel == null && !selfPlay) BotPhysique.ApplyBody(Fighters[1]);
             if (FreeForAll)
             {
                 var rd3 = Ragdoll.Create("Fighter3", transform.position + Vector3.forward * 2f, Quaternion.identity, new Color(0.95f, 0.8f, 0.3f), transform);
@@ -75,8 +78,8 @@ namespace RagdollFight
             }
             ResetRound();
             Agent = FighterAgent.Create(transform, this, Fighters[0], Fighters[1], model);
-            if (OpponentModel != null)
-                opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], OpponentModel);
+            if (OppModel != null)
+                opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], OppModel);
             else if (selfPlay)
                 opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], null, teamId: 1);
             mutualFallReward = TrainingManager.MutualFallReward;
@@ -100,7 +103,7 @@ namespace RagdollFight
         {
             CurrentBot = ForcedBot ?? PickBot();
             if (FreeForAll) { ResetFreeForAll(); return; }
-            if (OpponentModel == null && !selfPlay) Fighters[1].InputSource = CurrentBot switch
+            if (OppModel == null && !selfPlay) Fighters[1].InputSource = CurrentBot switch
             {
                 Bot.Grab => new GrabBotInput(Fighters[1], Fighters[0], this),
                 Bot.Random => new RandomBotInput(Fighters[1]),
@@ -273,7 +276,7 @@ namespace RagdollFight
                 return;
             }
             stats.Add("Match/Win", result > 0 ? 1f : 0f);
-            string vsName = OpponentModel != null ? "Target" : CurrentBot.ToString();
+            string vsName = OppModel != null ? "Target" : CurrentBot.ToString();
             stats.Add($"Match/Win_vs_{vsName}", result > 0 ? 1f : 0f);
             stats.Add($"Match/MutualFall_vs_{vsName}", mutual ? 1f : 0f);
             if (FighterController.SkillsEnabled)
