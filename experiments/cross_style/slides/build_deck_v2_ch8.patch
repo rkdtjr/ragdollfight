@@ -1,0 +1,270 @@
+--- a/docs/build_deck_v2.py
++++ b/docs/build_deck_v2.py
+@@ -1,5 +1,7 @@
+ """2x2 실험 결과 공유용 PPT (v2: 측정값·설정값만, 조건별로 따로).
+ 실행 (ml 폴더에서): uv run --with python-pptx --with pillow python ../docs/build_deck_v2.py <evalall.txt> <stats.jsonl> <curves.json> [<selfplay_eval.txt> <selfplay_elo.json>]
++12번째 인자(results/cross_style_slide_data.json)를 주면 8장 스킬 vs 비스킬을 넣고 비전은 9장이 된다.
++DECK_MEDIA·DECK_OUT 환경 변수로 media 폴더와 저장 경로를 바꿀 수 있다(없으면 원래 경로).
+ """
+ import collections, json, re, sys
+ from pptx import Presentation
+@@ -19,6 +21,7 @@
+ BPEVAL = sys.argv[9] if len(sys.argv) > 9 else None      # ml/results/eval_botphysique.txt
+ EXEVAL = sys.argv[10] if len(sys.argv) > 10 else None    # ml/results/eval_exploit.txt
+ FFAEVAL = sys.argv[11] if len(sys.argv) > 11 else None   # ml/results/eval_ffa.txt
++CROSS = sys.argv[12] if len(sys.argv) > 12 else None     # ml/results/cross_style_slide_data.json
+ import re as _re, json as _json
+ skev = {}
+ if SKEVAL:
+@@ -31,8 +34,9 @@
+     for ln in open(BPEVAL, encoding='utf-8'):
+         m = _re.match(r'(\S+) x2_([AB])_stamina_s\d (\w+) \| RESULT .*win \d+ \(([\d.]+)%\)', ln)
+         if m: bpev.setdefault((m[1], m[2], m[3]), []).append(float(m[4]))
+-MEDIA = 'C:/Users/m0105/Desktop/3-2 수업/강화학습/ragdollfight/docs/media/'
+-OUT = 'C:/Users/m0105/Desktop/3-2 수업/강화학습/ragdollfight/docs/래그돌격투_2x2_실험결과.pptx'
++import os
++MEDIA = os.environ.get('DECK_MEDIA') or 'C:/Users/m0105/Desktop/3-2 수업/강화학습/ragdollfight/docs/media/'
++OUT = os.environ.get('DECK_OUT') or 'C:/Users/m0105/Desktop/3-2 수업/강화학습/ragdollfight/docs/래그돌격투_2x2_실험결과.pptx'
+ 
+ NAVY = RGBColor(0x1F, 0x22, 0x29)
+ INK = RGBColor(0x22, 0x26, 0x30)
+@@ -672,7 +676,221 @@
+             rows.append([f'보상 {rw} · {lab.split(" (")[0]}', str(sum(x['n'] for x in rs))] + [str(sum(x[k] for x in rs)) for k in ('win', 'loss', 'mutual', 'timeout')] + [f'{mean([x["len"] for x in rs]):.1f}초'])
+     table(s, 0.6, 3.4, rows, [3.6, 1.3, 1.4, 1.4, 1.5, 1.5, 1.43], size=11, row_h=0.34, bold_first_col=True)
+ 
+-chapter(8 if ffev else (7 if exev else 6), '번외: 화면 입력 (비전)', '위에서 내려다본 화면을 입력으로 받는 모델')
++# ── 8장 스킬 vs 비스킬, 서로를 상대로 학습 (results/cross_style_slide_data.json) ──
++def cross_chapter(D, num):
++    SEEDS = ['1', '2', '3']
++    LIGHT_BLUE = RGBColor(0x8F, 0xC1, 0xEC); DEEP_BLUE = RGBColor(0x1F, 0x5F, 0xA8)
++    # ---- 숫자 도우미 ----
++    S = D['seeds']; B = D['behavior']
++    def vals(f):
++        return [f(s) for s in SEEDS]
++    def rng(xs, d=1, unit=''):
++        lo, hi = min(xs), max(xs)
++        return f'{lo:.{d}f}{unit}' if round(lo, d) == round(hi, d) else f'{lo:.{d}f}~{hi:.{d}f}{unit}'
++    def mean(xs): return sum(xs) / len(xs)
++    def win(s, k): return S[s][k]['win']
++    def loss(s, k): return 100 * S[s][k]['L'] / S[s][k]['N']
++    def draw(s, k): return 100 * S[s][k]['D'] / S[s][k]['N']
++
++    # ================= 8장 표지 =================
++    chapter(num, '스킬 vs 비스킬, 서로를 상대로 학습',
++            '스킬 모델끼리 학습한 모델과 비스킬 모델끼리 학습한 모델에서 출발해, 상대를 노리게 학습(A·B·C)하거나 둘을 동시에 학습(D)시키고, 25개 모델 리그로 비교 · 시드 3개')
++
++    # ================= 8-1 설계 =================
++    s = new()
++    title(s, '8-1. 출발 모델과 실험 설계', '공통: 스태미나 O, 스킬을 쓸 수 있는 경기장(5장 규칙). 비스킬 모델은 행동 6가지 그대로. 트랙마다 시드 1·2·3')
++    text(s, 0.6, 1.7, 7.4, 0.35, '출발 모델 2개 (이전 실험에서 학습한 모델)', size=15, bold=True)
++    table(s, 0.6, 2.1, [
++        ['모델', '어떻게 학습했나', '행동 · 관측'],
++        ['X0 = 스킬 모델 (SkillExp2)', '스킬 모델(SkillBase2)을 상대로 공략 학습', '8가지 · 45개'],
++        ['P0 = 비스킬 모델 (DefendP1)', '공략 모델(ExploitL1)을 상대로 방어 학습, 스킬 없음', '6가지 · 40개'],
++    ], [2.75, 3.35, 1.3], size=12, row_h=0.46, bold_first_col=True)
++    card(s, 8.35, 1.7, 4.4, 2.05)
++    text(s, 8.6, 1.85, 4.0, 0.35, '출발점: X0 대 P0 (200판)', size=15, bold=True)
++    x0w = vals(lambda s: win(s, 'X0_vs_P0')); p0w = vals(lambda s: win(s, 'P0_vs_X0')); dr = vals(lambda s: draw(s, 'X0_vs_P0'))
++    gx = vals(lambda s: B[s]['X0_vs_P0']['grabOk_perRound']); gp = vals(lambda s: B[s]['P0_vs_X0']['grabOk_perRound'])
++    bullets(s, 8.6, 2.3, 4.0, 1.7, [
++        [('X0 승 ', {}), (rng(x0w, 1, '%'), {'bold': True}), (' · P0 승 ', {}), (rng(p0w, 1, '%'), {'bold': True})],
++        f'무승부(시간 종료·동시 낙하) {rng(dr, 1, "%")}',
++        f'판당 잡기 성공 X0 {rng(gx)} · P0 {rng(gp)}회',
++    ], size=12, gap=6)
++    text(s, 0.6, 3.95, 12.1, 0.35, [[('학습 트랙 4개', {'bold': True}), ('   A·B·C는 6장 공략 AI처럼 상대 모델 하나를 고정해 두고 그 상대만으로 학습', {'size': 12, 'color': MUTED})]], size=15)
++    table(s, 0.6, 4.35, [
++        ['트랙', '학습하는 쪽', '학습 상대', '길이'],
++        ['A', '스킬 모델 X0', '고정된 비스킬 P0', '100만 스텝'],
++        ['B', '비스킬 모델 P0', '고정된 스킬 X0', '100만 스텝'],
++        ['C', 'P0에 박치기·펀치를 붙인 모델 (행동 6→8, 관측 40→45)', '고정된 스킬 X0', '100만 스텝'],
++        ['D', '스킬 모델(X0에서 출발)과 비스킬 모델(P0에서 출발)을 동시에', '서로', '200만 스텝, 50만마다 저장'],
++    ], [0.8, 6.3, 2.4, 2.6], size=12, row_h=0.4, bold_first_col=True)
++    text(s, 0.6, 6.42, 12.1, 0.5, ['평가: 자리를 바꿔 100+100판 = 200판. 승률 = 이긴 판 / 200판, 나머지는 패·무승부', 'S(%) = 100 × (승 − 패) / 전체 판수(무승부 포함). 유의성은 S 차이의 95% 신뢰구간으로 판정'], size=11, color=MUTED, gap=2)
++
++    # ================= 8-2 A·B·C =================
++    s = new()
++    title(s, '8-2. 노린 상대에게 이기나 (A · B · C)', '막대·표는 승률(막대: 시드 평균, 표: 시드별, 200판씩), 유의 판정은 시드별 S 차이. 시드 2·3은 같은 기준선')
++    cats = ['A: 스킬 → 대 P0', 'B: 비스킬 → 대 X0', 'C: 스킬 해금 → 대 X0']
++    before = [mean(vals(lambda s: win(s, 'X0_vs_P0'))), mean(vals(lambda s: win(s, 'P0_vs_X0'))), mean(vals(lambda s: win(s, 'P0_vs_X0')))]
++    after = [mean(vals(lambda s: win(s, k))) for k in ('A_vs_P0', 'B_vs_X0', 'C_vs_X0')]
++    cd = CategoryChartData(); cd.categories = cats
++    cd.add_series('학습 전', [round(v, 1) for v in before]); cd.add_series('학습 후', [round(v, 1) for v in after])
++    gf = s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(0.6), Inches(1.7), Inches(6.4), Inches(4.6), cd)
++    ch = gf.chart; chart_style(ch)
++    ch.value_axis.maximum_scale = 100; ch.value_axis.minimum_scale = 0
++    ch.value_axis.has_title = False
++    for ser, col in zip(ch.series, (GRAY, AI_BLUE)):
++        ser.format.fill.solid(); ser.format.fill.fore_color.rgb = col
++    pl = ch.plots[0]; pl.gap_width = 60; pl.has_data_labels = True
++    pl.data_labels.number_format = '0.0"%"'; pl.data_labels.number_format_is_linked = False
++    pl.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END; pl.data_labels.font.size = Pt(12)
++    text(s, 0.6, 6.35, 6.4, 0.3, '승률 (%)', size=11, color=MUTED)
++
++    def cell(s, before_k, after_k):
++        return f'{win(s, before_k):.1f}→{win(s, after_k):.1f}'
++    table(s, 7.35, 1.75, [
++        ['승률 % (전→후)', '시드 1', '시드 2', '시드 3'],
++        ['A: 대 P0'] + [cell(x, 'X0_vs_P0', 'A_vs_P0') for x in SEEDS],
++        ['B: 대 X0'] + [cell(x, 'P0_vs_X0', 'B_vs_X0') for x in SEEDS],
++        ['C: 대 X0'] + [cell(x, 'P0_vs_X0', 'C_vs_X0') for x in SEEDS],
++    ], [1.65, 1.25, 1.25, 1.25], size=12, row_h=0.45, bold_first_col=True)
++    bullets(s, 7.35, 3.85, 5.4, 2.9, [
++        [('A·B: 시드 3개 모두 ', {}), ('유의하게 개선', {'bold': True}), ('. 100만 스텝 만에 노린 상대를 크게 이김', {})],
++        '시드 평균 승률 상승: A +34.2%p, B +37.8%p, C +13.3%p. B는 스킬 관측·스킬 보상 없이 학습',
++        [('C: 망가지지는 않았지만 대 X0 성적이 ', {}), ('3/3 모두 B보다 낮음', {'bold': True})],
++        'B와 C는 행동 수·관측·스킬 보상·이식 및 옵티마이저 초기화가 함께 달라서, "스킬을 주면 학습이 늦다"고 단정하지 않음',
++    ], size=13, gap=7)
++
++    # ================= 8-3 D 세대 대전표 =================
++    s = new()
++    title(s, '8-3. 동시 학습(D): 세대 대전표', '행 = 스킬 모델 세대, 열 = 비스킬 모델 세대. 칸 = 스킬 모델 승률 (패율), 시드 3개 평균, 칸마다 200판 × 3')
++    G = [('500k', '50만'), ('1M', '100만'), ('1.5M', '150만'), ('2M', '200만')]
++    rows = [['스킬 ＼ 비스킬'] + [g[1] for g in G]]
++    cc = {}
++    for i, (sg, sl) in enumerate(G, start=1):
++        row = [f'스킬 {sl}']
++        for j, (pg, _) in enumerate(G, start=1):
++            cells = [S[x]['duel'][sg][pg] for x in SEEDS]
++            w = mean([c['win'] for c in cells]); l = mean([100 * c['L'] / c['N'] for c in cells]); sv = mean([c['S'] for c in cells])
++            row.append(f'{w:.1f}% ({l:.1f}%)')
++            if sv >= 20: cc[(i, j)] = AI_BLUE
++            elif sv <= -20: cc[(i, j)] = BOT_RED
++        rows.append(row)
++    table(s, 0.6, 1.75, rows, [1.6, 1.5, 1.5, 1.5, 1.5], size=13, row_h=0.62, bold_first_col=True, color_cells=cc)
++    text(s, 0.6, 5.0, 7.6, 0.6, [[('파랑', {'bold': True, 'color': AI_BLUE}), (' = 스킬 쪽이 크게 우세 (S ≥ +20)   ', {}),
++                                  ('빨강', {'bold': True, 'color': BOT_RED}), (' = 비스킬 쪽이 크게 우세 (S ≤ −20)', {})]], size=12, color=MUTED)
++    text(s, 0.6, 5.35, 7.6, 0.6, 'S(%) = 100 × (승 − 패) / 전체 판수. S = 0이면 승수와 패수가 같음', size=12, color=MUTED)
++    bullets(s, 8.55, 1.75, 4.2, 5.0, [
++        [('상대 세대를 고정하면 ', {}), ('양쪽 모두 대체로 세대마다 나아짐', {'bold': True}), (' (시드 3에 일부 예외)', {})],
++        '앞 세대보다 유의하게 나아진 비교: 스킬 20~23/24, 비스킬 17~18/24',
++        '150만 → 200만에서는 개선이 둔해짐 (비스킬 1/12)',
++        '같은 200만끼리는 시드 3개 모두 스킬 쪽이 유의하게 앞섬 (S +21.0 ~ +39.5)',
++        '스킬 적중 보상은 스킬 쪽만 받음 (비스킬 쪽은 스킬 관측·보상 없음)',
++        '200만 대전에서 담합·점수 쌓기 의심 기준 미충족 (3/3)',
++    ], size=13, gap=8)
++
++    # ================= 8-4 행동 =================
++    s = new()
++    title(s, '8-4. 무엇이 달라졌나 (행동 통계)', '자리를 바꾼 200판 평균, 판당 횟수. 범위 = 시드 3개. 통계로만 봄 (영상으로 확인하지 않음)')
++    def br(model_key, k, d=2):
++        return rng(vals(lambda s: B[s][model_key][k]), d)
++    text(s, 0.6, 1.7, 5.9, 0.35, '스킬 모델: 방어형 P0 상대', size=15, bold=True)
++    table(s, 0.6, 2.1, [
++        ['판당', 'X0 (학습 전)', 'A (학습 후)'],
++        ['잡기 성공', br('X0_vs_P0', 'grabOk_perRound', 1), br('A_vs_P0', 'grabOk_perRound', 1)],
++        ['박치기 사용', br('X0_vs_P0', 'hbTry_perRound', 1), br('A_vs_P0', 'hbTry_perRound', 1)],
++        ['펀치 사용', br('X0_vs_P0', 'punchTry_perRound', 1), br('A_vs_P0', 'punchTry_perRound', 1)],
++        ['판 길이 (초)', br('X0_vs_P0', 'avgLen_s', 1), br('A_vs_P0', 'avgLen_s', 1)],
++    ], [2.1, 1.9, 1.9], size=13, row_h=0.46, bold_first_col=True, color_cells={(1, 2): AI_BLUE})
++    text(s, 6.85, 1.7, 5.9, 0.35, '비스킬 모델: 스킬 X0 상대', size=15, bold=True)
++    table(s, 6.85, 2.1, [
++        ['판당', 'P0 (학습 전)', 'B (학습 후)'],
++        ['기절당함', br('P0_vs_X0', 'stunTaken_perRound'), br('B_vs_X0', 'stunTaken_perRound')],
++        ['펀치 맞음', br('P0_vs_X0', 'punchTaken_perRound', 1), br('B_vs_X0', 'punchTaken_perRound', 1)],
++        ['박치기 맞음', br('P0_vs_X0', 'hbTaken_perRound', 1), br('B_vs_X0', 'hbTaken_perRound', 1)],
++        ['판 길이 (초)', br('P0_vs_X0', 'avgLen_s', 1), br('B_vs_X0', 'avgLen_s', 1)],
++    ], [2.1, 1.9, 1.9], size=13, row_h=0.46, bold_first_col=True, color_cells={(1, 2): AI_BLUE, (2, 2): AI_BLUE})
++    card(s, 0.6, 4.6, 12.15, 1.75)
++    bullets(s, 0.85, 4.8, 11.7, 1.5, [
++        [('출발점에서 스킬 모델 X0의 잡기 성공은 비스킬 P0의 약 1/4', {'bold': True}),
++         (f' (판당 {rng(gx)}회 대 {rng(gp)}회)', {})],
++        'A는 판당 펀치 사용이 줄고, 잡기 성공은 판당·초당 모두 늘어남 (판 길이는 약 16초 → 11초)',
++        'B는 판 길이 차이를 빼려고 초당으로 봐도 덜 맞음: 기절 48~68% 감소, 펀치 16~24% 감소, 박치기 3~8% 감소',
++    ], size=14, gap=9)
++
++    # ================= 8-5 리그 =================
++    s = new()
++    title(s, '8-5. 25개 모델 리그', '이전 리그 모델 10개 + 이번 모델 15개(시드마다 A·B·C·D 스킬 200만·D 비스킬 200만). 모든 쌍 200판, 모델당 4,800판')
++    def short(m):
++        m = m.replace('AI_', '')
++        table_ = {'SkillCrackA': 'A{} 스킬 공략', 'PhysDodgeB': 'B{} 비스킬 회피', 'SkillUnlockC': 'C{} 스킬 해금'}
++        for k, v in table_.items():
++            if m.startswith(k): return v.format(m[len(k):])
++        if m.startswith('SkillDuelD'): return f'D{m[10]} 스킬 200만'
++        if m.startswith('PhysDuelD'): return f'D{m[9]} 비스킬 200만'
++        return m + {'SkillExp2': ' (X0, 이전 1위)', 'DefendP1': ' (P0)'}.get(m, '')
++    rk = sorted(D['league']['ranking'], key=lambda r: r['rank'])
++    labels = [f"{r['rank']}. {short(r['model'])}" for r in rk]
++    svals = [round(r['S_pct'], 1) for r in rk]
++    cd = CategoryChartData(); cd.categories = list(reversed(labels)); cd.add_series('S', list(reversed(svals)))
++    gf = s.shapes.add_chart(XL_CHART_TYPE.BAR_CLUSTERED, Inches(0.6), Inches(1.6), Inches(7.6), Inches(5.35), cd)
++    ch = gf.chart; chart_style(ch, legend=False)
++    ch.value_axis.maximum_scale = 50; ch.value_axis.minimum_scale = -50
++    from pptx.oxml.ns import qn
++    from lxml import etree
++    cat = ch.category_axis._element
++    skip = etree.SubElement(cat, qn('c:tickLblSkip')); skip.set('val', '1')
++    nml = cat.find(qn('c:noMultiLvlLbl'))
++    if nml is not None: nml.addprevious(skip)
++    from pptx.enum.chart import XL_TICK_LABEL_POSITION
++    ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
++    ch.category_axis.tick_labels.font.size = Pt(9); ch.value_axis.tick_labels.font.size = Pt(10)
++    pl = ch.plots[0]; pl.gap_width = 35; pl.has_data_labels = True
++    pl.data_labels.number_format = '+0.0;−0.0'; pl.data_labels.number_format_is_linked = False
++    pl.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END; pl.data_labels.font.size = Pt(9)
++    ser = ch.series[0]; ser.invert_if_negative = False
++    for i, r in enumerate(reversed(rk)):
++        m = r['model']
++        col = DEEP_BLUE if 'Duel' in m and r['rank'] <= 15 else LIGHT_BLUE if r['rank'] <= 15 else GRAY
++        pt = ser.points[i]; pt.format.fill.solid(); pt.format.fill.fore_color.rgb = col
++    top_old = next(r for r in rk if r['model'] == 'AI_SkillExp2')
++    bullets(s, 8.55, 1.75, 4.2, 4.6, [
++        [('1~4위가 모두 D(동시 학습) 200만 모델', {'bold': True}), (' (스킬 1·2·4위, 비스킬 3위)', {})],
++        '이번 모델 15개가 1~15위, 이전 모델 10개가 16~25위',
++        f"이전 리그 1위 SkillExp2(X0)는 {top_old['rank']}위",
++        'A 대 B(같은 시드, 서로 상대의 출발 모델을 노린 두 모델): A 기준 유의 승 0/3 · 유의 패 1/3 · 차이 없음 2/3',
++        '같은 시드의 A·B·X0·P0 사이에 유의한 승패 순환 없음 (0/3)',
++        'D는 정책마다 200만 스텝, A·B·C는 100만 스텝 학습 (학습량 차이)',
++    ], size=13, gap=8)
++    text(s, 8.55, 6.15, 4.2, 0.8, [[('■ ', {'color': DEEP_BLUE}), ('D 200만  ', {}), ('■ ', {'color': LIGHT_BLUE}), ('A·B·C  ', {}), ('■ ', {'color': GRAY}), ('이전 모델', {})],
++                                  '막대 = 리그 S(%) = 100 × (승 − 패) / 4,800판, 이 값으로 순위를 매김'], size=11, color=MUTED, gap=3)
++
++    # ================= 8-6 봇 상대 + 정리 =================
++    s = new()
++    title(s, '8-6. 봇 상대 승률과 정리', '각 칸: 시드 3개 평균 승률, 봇마다 200판. 돌진·밀어내기 봇은 스킬 사용')
++    BOTS = [('Rush', '돌진'), ('Grab', '밀어내기'), ('Random', '무작위'), ('Fsm', '만능')]
++    NAMES = [('X0', '스킬 모델 X0 (출발)'), ('P0', '비스킬 모델 P0 (출발)'), ('A', 'A 스킬 공략'), ('B', 'B 비스킬 회피'),
++             ('C', 'C 스킬 해금'), ('DS', 'D 스킬 200만'), ('DP', 'D 비스킬 200만')]
++    rows = [['모델'] + [b[1] for b in BOTS] + ['4종 평균']]
++    for k, lab in NAMES:
++        per = [mean([S[x]['bots'][k][b]['win'] for x in SEEDS]) for b, _ in BOTS]
++        rows.append([lab] + [f'{v:.1f}%' for v in per] + [f'{mean(per):.1f}%'])
++    table(s, 0.6, 1.7, rows, [2.7, 1.25, 1.25, 1.25, 1.25, 1.35], size=12, row_h=0.43, bold_first_col=True)
++    cavg = vals(lambda x: mean([S[x]['bots']['C'][b]['win'] for b, _ in BOTS]) - mean([S[x]['bots']['P0'][b]['win'] for b, _ in BOTS]))
++    bullets(s, 0.6, 5.3, 9.05, 1.5, [
++        '망각 기준(4종 평균 S가 출발 모델보다 10%p 넘게 하락): C 2/3, A·B·D 0/3',
++        f"승률로는 C가 출발 모델 P0보다 4종 평균 {rng([-v for v in cavg], 1)}%p 낮음. 봇별로는 떨어진 칸도 있음 (예: D 비스킬 200만의 만능 봇 96.8% → 80.3%)",
++    ], size=13, gap=6)
++    card(s, 9.95, 1.7, 2.8, 5.05, fill=NAVY)
++    text(s, 10.2, 1.9, 2.35, 0.4, '정리', size=18, bold=True, color=GOLD)
++    bullets(s, 10.2, 2.45, 2.4, 4.2, [
++        '상대를 노려 100만 스텝 더 학습하면 그 상대를 크게 이김 (A·B 3/3)',
++        'C는 대 X0 S가 B보다 3/3 낮았고, 봇 망각 기준에는 2/3 해당',
++        '둘을 동시에 학습시키면 대체로 세대마다 양쪽 다 나아지고, 리그 1~4위를 차지 (학습량 2배)',
++    ], size=13, color=WHITE, gap=10)
++
++VISION_NO = 8 if ffev else (7 if exev else 6)
++if CROSS:
++    cross_chapter(json.load(open(CROSS, encoding='utf-8')), VISION_NO)
++    VISION_NO += 1
++chapter(VISION_NO, '번외: 화면 입력 (비전)', '위에서 내려다본 화면을 입력으로 받는 모델')
+ 
+ # 14. 비전
+ s = new()
+@@ -691,7 +909,7 @@
+ JR_STATUS = '완료 · 평가 완료' if all((m, 'Fsm') in jr for _, _, ms in JR_GROUPS for m in ms) else ('일부 완료' if jr else '안 함')
+ SP_STATUS = '완료 · 평가 완료' if len(sp) >= 40 else ('평가 일부' if sp else '진행 중')
+ s = new()
+-title(s, '진행 상황', '3인 난투 평가 반영 시점 기준')
++title(s, '진행 상황', '스킬 vs 비스킬 실험 반영 시점 기준' if CROSS else '3인 난투 평가 반영 시점 기준')
+ rows = [['항목', '상태'],
+         ['2×2 학습 (조건 4개 × 시드 3개, 300만 스텝)', '완료 (12개)'],
+         ['2×2 평가 (봇 4종 × 200판)', '완료'],
+@@ -702,6 +920,7 @@
+         ['스킬 (박치기·펀치) 보상 A vs B, 시드 3개 · 300만 스텝', ('완료 · 평가 완료' if len(skev) >= 24 else '학습 완료 · 평가 일부') if skst else '안 함'],
+         ['공략 AI (보상 B 시드 1 모델만 상대로 100만 스텝)', '완료 · 평가 완료' if exev else '학습 완료 · 평가 안 함'],
+         ['3인 난투 보상 A vs B, 시드 3개 · 300만 스텝', '완료 · 평가 완료' if len(ffev) >= 24 else (f'평가 {len(ffev)}/24' if ffev else '진행 중')],
++] + ([['스킬 vs 비스킬 서로 상대로 학습 (트랙 A·B·C·D × 시드 3개, 25개 모델 리그)', '완료 · 평가 완료']] if CROSS else []) + [
+         ['README 정리', '완료'],
+         ['비전 모델 재학습 (수정한 빌드)', '안 함 (제외)']]
+ table(s, 0.6, 1.7, rows, [8.6, 3.53], size=12, row_h=0.39, bold_first_col=False)
