@@ -107,18 +107,19 @@ namespace RagdollFight
         /// model이 null이면 학습용(파이썬 트레이너가 조종), 있으면 그 모델로 추론만 한다.
         /// </summary>
         public static FighterAgent Create(Transform parent, IFightContext env, FighterController self, FighterController opponent,
-                                          Unity.InferenceEngine.ModelAsset model, int teamId = 0)
+                                          Unity.InferenceEngine.ModelAsset model, int teamId = 0,
+                                          string behaviorName = "Fighter", bool? duelSkills = null)
         {
             // BehaviorParameters를 먼저 설정한 뒤 켜야 한다.
             var go = new GameObject($"Agent ({self.name})");
             go.SetActive(false);
             go.transform.SetParent(parent, false);
             var bp = go.AddComponent<Unity.MLAgents.Policies.BehaviorParameters>();
-            bp.BehaviorName = "Fighter";
-            bool sees = model != null ? ModelSeesSpinner(model) : TrainWithSpinnerObs;
-            bool vision = model != null ? ModelUsesVision(model) : TrainWithVision;
-            bool skillObs = model != null ? ModelUsesSkills(model) : TrainWithSkills;
-            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0) + (skillObs ? SkillObservationSize : 0);
+            bp.BehaviorName = behaviorName;
+            bool sees = model != null ? ModelSeesSpinner(model) : !duelSkills.HasValue && TrainWithSpinnerObs;
+            bool vision = model != null ? ModelUsesVision(model) : !duelSkills.HasValue && TrainWithVision;
+            bool skills = model != null ? ModelUsesSkills(model) : (duelSkills ?? TrainWithSkills);
+            bp.BrainParameters.VectorObservationSize = vision ? VisionVectorSize : ObservationSize + (sees ? SpinnerObservationSize : 0) + (skills ? SkillObservationSize : 0);
             Camera visionCam = null;
             if (vision)
             {
@@ -136,7 +137,6 @@ namespace RagdollFight
                 cs.ObservationStacks = 2;
                 cs.CompressionType = Unity.MLAgents.Sensors.SensorCompressionType.None;
             }
-            bool skills = model != null ? ModelUsesSkills(model) : TrainWithSkills;
             bp.BrainParameters.ActionSpec = ActionSpec.MakeDiscrete(skills ? SkillActionBranches : ActionBranches);
             bp.TeamId = teamId; // 셀프 플레이: 0과 1이 서로 다른 팀
             if (model != null)
@@ -160,7 +160,9 @@ namespace RagdollFight
             return agent;
         }
 
-        public override void OnEpisodeBegin()
+        public override void OnEpisodeBegin() => ResetRoundInput();
+
+        internal void ResetRoundInput()
         {
             current = new FighterInput();
             UpdateFrame();

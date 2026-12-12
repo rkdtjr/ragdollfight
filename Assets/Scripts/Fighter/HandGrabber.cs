@@ -12,6 +12,7 @@ namespace RagdollFight
     {
         public FighterController owner;
         public bool wantGrab;
+        internal int RoundOpponentGrabs { get; set; }
         public float breakForce = 6000f;
         [Tooltip("Physics 모드에서 손이 빠지는 힘 (N). 악력 게이지 대신 세게 잡아채면 놓친다.")]
         public float physicsBreakForce = 1500f;
@@ -84,6 +85,7 @@ namespace RagdollFight
             if (fighter != null)
             {
                 GrabbedFighter = fighter;
+                if (fighter == owner.StatsOpponent) RoundOpponentGrabs++;
                 worldCollider = null;
             }
             else

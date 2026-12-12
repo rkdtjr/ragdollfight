@@ -1,3 +1,6 @@
+using System;
+using System.Globalization;
+using System.Text;
 using UnityEngine;
 
 namespace RagdollFight
@@ -15,6 +18,8 @@ namespace RagdollFight
     ///   -opponentModel NAME  상대도 AI로 (AI vs AI 평가)
     ///   -spinner 0|1  회전 막대 (기본 0), -spinnerSpeed X 회전 속도 rad/s
     ///   -selfplay R   경기장 중 비율 R을 셀프 플레이(AI vs AI 학습)로, 나머지는 봇 상대 (기본 0)
+    ///   -learnerSkills 0|1  학습자 스킬 관측과 행동의 독립 설정
+    ///   -duel 1       스킬·비스킬 정책의 동시 학습 (짝수 경기장)
     /// </summary>
     public class TrainingManager : MonoBehaviour
     {
@@ -35,8 +40,10 @@ namespace RagdollFight
         // 평가 모드 집계
         static int evalGames, played, wins, losses, ringOutWins, mutualFalls;
         static float totalLength;
+        static double totalStatsLength;
+        static readonly double[,] behaviorTotals = new double[2, TrainingArena.BehaviorStatNames.Length];
 
-        public static void ReportResult(int result, bool ringOut, bool mutual, float length)
+        public static void ReportResult(int result, bool ringOut, bool mutual, float length, TrainingArena arena)
         {
             if (evalGames <= 0 || played >= evalGames) return;
             played++;
@@ -45,9 +52,48 @@ namespace RagdollFight
             if (result > 0 && ringOut) ringOutWins++;
             if (mutual) mutualFalls++;
             totalLength += length;
+            totalStatsLength += length;
+            for (int side = 0; side < 2; side++)
+            {
+                var values = arena.GetBehaviorStats(side);
+                for (int i = 0; i < values.Length; i++) behaviorTotals[side, i] += values[i];
+            }
             if (played % 50 == 0 || played == evalGames)
+            {
                 Debug.Log($"[Eval] {played}/{evalGames}  win {wins} ({100f * wins / played:F1}%)  loss {losses}  draw {played - wins - losses} (mutualFall {mutualFalls})  ringOutWin {ringOutWins}  avgLen {totalLength / played:F1}s");
+                LogEvalStats(0);
+                LogEvalStats(1);
+            }
             if (played == evalGames) Application.Quit(0);
+        }
+
+        static void LogEvalStats(int side)
+        {
+            var line = new StringBuilder($"[EvalStats] side=P{side + 1} played={played}");
+            for (int i = 0; i < TrainingArena.BehaviorStatNames.Length; i++)
+            {
+                string name = TrainingArena.BehaviorStatNames[i];
+                double sum = behaviorTotals[side, i];
+                double perSecond = totalStatsLength > 0 ? sum / totalStatsLength : 0;
+                line.AppendFormat(CultureInfo.InvariantCulture,
+                    " {0}_perRound={1:F6} {0}_perSecond={2:F6}", name, sum / played, perSecond);
+            }
+            Debug.Log(line.ToString());
+        }
+
+        static bool ParseToggle(string[] args, string flag, out bool? enabled)
+        {
+            enabled = null;
+            int i = Array.LastIndexOf(args, flag);
+            if (i < 0) return true;
+            if (i + 1 >= args.Length || (args[i + 1] != "0" && args[i + 1] != "1"))
+            {
+                Debug.LogError($"{flag} requires 0 or 1.");
+                Application.Quit(1);
+                return false;
+            }
+            enabled = args[i + 1] == "1";
+            return true;
         }
 
         void Awake()
@@ -96,6 +142,25 @@ namespace RagdollFight
                 if (args[i] == "-bot" && System.Enum.TryParse(args[i + 1], true, out TrainingArena.Bot b)) TrainingArena.ForcedBot = b;
             }
 
+            if (!ParseToggle(args, "-learnerSkills", out var learnerSkills) ||
+                !ParseToggle(args, "-duel", out var duelOption)) return;
+            if (learnerSkills.HasValue)
+            {
+                FighterAgent.TrainWithSkills = learnerSkills.Value;
+                Debug.Log($"[Learner] skills={FighterAgent.TrainWithSkills} globalSkills={FighterController.SkillsEnabled}");
+            }
+
+            bool duel = duelOption == true;
+            if (duel && (arenaCount <= 0 || arenaCount % 2 != 0 ||
+                Array.IndexOf(args, "-eval") >= 0 || Array.IndexOf(args, "-opponentModel") >= 0 ||
+                Array.IndexOf(args, "-selfplay") >= 0))
+            {
+                Debug.LogError("[Duel] requires a positive even -arenas count; -eval, -opponentModel and -selfplay are incompatible.");
+                Application.Quit(1);
+                return;
+            }
+            if (duel) Debug.Log($"[Duel] arenas={arenaCount} FighterSkill and FighterPhys, teamId=0, alternating seats.");
+
             Debug.Log($"[Reward] shaping={(Shaping ? "B" : "A")} mutualFall={MutualFallReward} selfplay={SelfPlayRatio} spinner={(Spinner.Enabled ? Spinner.Speed : 0f)} rim={(RimSweeper.Enabled ? RimSweeper.Period : 0f)} tilt={(Arena.TiltEnabled ? Arena.TiltSpring : 0f)} spinnerObs={FighterAgent.TrainWithSpinnerObs} vision={FighterAgent.TrainWithVision} rules={FighterController.Rules} rushGrab={RushBotInput.GrabEnabled} botWeights={string.Join("/", TrainingArena.BotWeights)} bot[{BotPhysique.Describe()}]");
             int selfPlayArenas = evalGames > 0 ? 0 : Mathf.RoundToInt(arenaCount * SelfPlayRatio);
             Unity.InferenceEngine.ModelAsset model = null;
@@ -129,6 +194,8 @@ namespace RagdollFight
                 go.transform.position = new Vector3((k % cols) * spacing, 0f, (k / cols) * spacing);
                 var ta = go.AddComponent<TrainingArena>();
                 ta.selfPlay = k < selfPlayArenas;
+                ta.Duel = duel;
+                ta.SkillInFirstSeat = k % 2 == 0;
                 ta.Build(model);
             }
 

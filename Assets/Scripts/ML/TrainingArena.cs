@@ -39,11 +39,50 @@ namespace RagdollFight
         FighterAgent opponentAgent;
         /// <summary>셀프 플레이 경기장: 상대(P2)도 학습 중인 같은 정책(다른 팀)이 조종한다</summary>
         [HideInInspector] public bool selfPlay;
+        internal bool Duel { get; set; }
+        internal bool SkillInFirstSeat { get; set; }
         public Bot CurrentBot { get; private set; }
         public float TimeLeft { get; private set; }
 
         // 통계 (TensorBoard에 기록)
         int episodes;
+        internal static readonly string[] BehaviorStatNames = {
+            "grabTry", "grabOk", "grabHoldSec", "hbTry", "punchTry", "hbHit", "hbTaken",
+            "punchHit", "punchTaken", "stunTaken", "stunDealt"
+        };
+
+        internal float[] GetBehaviorStats(int side)
+        {
+            var fighter = Fighters[side];
+            var opponent = Fighters[1 - side];
+            return new float[] {
+                fighter.GrabTries, fighter.LeftHand.RoundOpponentGrabs + fighter.RightHand.RoundOpponentGrabs,
+                fighter.GrabHoldSeconds, fighter.HeadbuttCount, fighter.PunchCount, fighter.HeadbuttHits,
+                fighter.HeadbuttHitsTaken, fighter.PunchHits, fighter.PunchHitsTaken, fighter.StunKOs,
+                opponent.StunKOs,
+            };
+        }
+
+        void RecordBehaviorStats(StatsRecorder stats, string prefix, int side)
+        {
+            var values = GetBehaviorStats(side);
+            for (int i = 0; i < values.Length; i++) stats.Add(prefix + BehaviorStatNames[i], values[i]);
+        }
+
+        void RecordDuelStats(StatsRecorder stats, string role, int side, int result, bool mutual, float length)
+        {
+            string prefix = $"Duel/{role}_";
+            stats.Add(prefix + "win", result > 0 ? 1f : 0f);
+            stats.Add(prefix + "loss", result < 0 ? 1f : 0f);
+            stats.Add(prefix + "mutualFall", mutual ? 1f : 0f);
+            stats.Add(prefix + "timeout", result == 0 && !mutual ? 1f : 0f);
+            stats.Add(prefix + "length", length);
+            RecordBehaviorStats(stats, prefix, side);
+        }
+
+        FighterAgent CreateDuelAgent(int side, bool skills) =>
+            FighterAgent.Create(transform, this, Fighters[side], Fighters[1 - side], null,
+                behaviorName: skills ? "FighterSkill" : "FighterPhys", duelSkills: skills);
 
         public void Build(Unity.InferenceEngine.ModelAsset model = null)
         {
@@ -57,13 +96,23 @@ namespace RagdollFight
                 Fighters[i] = fc;
             }
 
-            if (OpponentModel == null && !selfPlay) BotPhysique.ApplyBody(Fighters[1]);
+            Fighters[0].StatsOpponent = Fighters[1];
+            Fighters[1].StatsOpponent = Fighters[0];
+            if (OpponentModel == null && !selfPlay && !Duel) BotPhysique.ApplyBody(Fighters[1]);
             ResetRound();
-            Agent = FighterAgent.Create(transform, this, Fighters[0], Fighters[1], model);
-            if (OpponentModel != null)
-                opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], OpponentModel);
-            else if (selfPlay)
-                opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], null, teamId: 1);
+            if (Duel)
+            {
+                Agent = CreateDuelAgent(0, SkillInFirstSeat);
+                opponentAgent = CreateDuelAgent(1, !SkillInFirstSeat);
+            }
+            else
+            {
+                Agent = FighterAgent.Create(transform, this, Fighters[0], Fighters[1], model);
+                if (OpponentModel != null)
+                    opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], OpponentModel);
+                else if (selfPlay)
+                    opponentAgent = FighterAgent.Create(transform, this, Fighters[1], Fighters[0], null, teamId: 1);
+            }
             mutualFallReward = TrainingManager.MutualFallReward;
             if (!TrainingManager.Shaping)
             {
@@ -82,8 +131,8 @@ namespace RagdollFight
 
         public void ResetRound()
         {
-            CurrentBot = ForcedBot ?? PickBot();
-            if (OpponentModel == null && !selfPlay) Fighters[1].InputSource = CurrentBot switch
+            if (!Duel) CurrentBot = ForcedBot ?? PickBot();
+            if (OpponentModel == null && !selfPlay && !Duel) Fighters[1].InputSource = CurrentBot switch
             {
                 Bot.Grab => new GrabBotInput(Fighters[1], Fighters[0], this),
                 Bot.Random => new RandomBotInput(Fighters[1]),
@@ -155,7 +204,7 @@ namespace RagdollFight
 
             Agent.AddReward(reward);
             bool stunnedRingOut = FighterController.SkillsEnabled && result > 0 && Fighters[1].IsKnockedOut;
-            if (stunnedRingOut) Agent.AddReward(Agent.stunnedRingOutReward);
+            if (stunnedRingOut && (!Duel || Agent.UsesSkills)) Agent.AddReward(Agent.stunnedRingOutReward);
             var stats = Academy.Instance.StatsRecorder;
             if (selfPlay)
             {
@@ -170,8 +219,22 @@ namespace RagdollFight
                 ResetRound();
                 return;
             }
+            float length = roundTime - TimeLeft;
+            if (Duel)
+            {
+                opponentAgent.AddReward(mutual ? mutualFallReward : -result * winReward);
+                if (opponentAgent.UsesSkills && FighterController.SkillsEnabled && result < 0 && Fighters[0].IsKnockedOut)
+                    opponentAgent.AddReward(opponentAgent.stunnedRingOutReward);
+                int skillSide = SkillInFirstSeat ? 0 : 1;
+                int skillResult = SkillInFirstSeat ? result : -result;
+                RecordDuelStats(stats, "Skill", skillSide, skillResult, mutual, length);
+                RecordDuelStats(stats, "Phys", 1 - skillSide, -skillResult, mutual, length);
+            }
+            else
+                RecordBehaviorStats(stats, "Behavior/", 0);
+
             stats.Add("Match/Win", result > 0 ? 1f : 0f);
-            string vsName = OpponentModel != null ? "Target" : CurrentBot.ToString();
+            string vsName = Duel ? "Duel" : (OpponentModel != null ? "Target" : CurrentBot.ToString());
             stats.Add($"Match/Win_vs_{vsName}", result > 0 ? 1f : 0f);
             stats.Add($"Match/MutualFall_vs_{vsName}", mutual ? 1f : 0f);
             if (FighterController.SkillsEnabled)
@@ -188,13 +251,19 @@ namespace RagdollFight
             stats.Add("Match/Loss", result < 0 ? 1f : 0f);
             stats.Add("Match/RingOutWin", ringOutWin ? 1f : 0f);
             stats.Add("Match/MutualFall", mutual ? 1f : 0f);
-            stats.Add("Match/Length", roundTime - TimeLeft);
+            stats.Add("Match/Length", length);
             episodes++;
-            TrainingManager.ReportResult(result, ringOutWin, mutual, roundTime - TimeLeft);
+            TrainingManager.ReportResult(result, ringOutWin, mutual, length, this);
 
             Agent.EndEpisode();
             if (opponentAgent != null) opponentAgent.EndEpisode();
             ResetRound();
+            if (Duel)
+            {
+                // Keep the terminal observations, then synchronize shaping with the new round.
+                Agent.ResetRoundInput();
+                opponentAgent.ResetRoundInput();
+            }
         }
     }
 }

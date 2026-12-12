@@ -199,6 +199,12 @@ namespace RagdollFight
         public float Stun { get; private set; }
         public int PunchCount { get; private set; }
         public int PunchHits { get; private set; }
+        public int PunchHitsTaken { get; private set; }
+        public int HeadbuttHitsTaken { get; private set; }
+        internal FighterController StatsOpponent { get; set; }
+        public int GrabTries { get; private set; }
+        public float GrabHoldSeconds { get; private set; }
+        bool prevGrabLeft, prevGrabRight;
         public int StunKOs { get; private set; }
 
         /// <summary>기절 게이지를 쌓는다. 가득 차면 기절(잡은 손이 풀림)하고 게이지는 0이 된다.</summary>
@@ -225,6 +231,7 @@ namespace RagdollFight
                 if (other == null || other == this) continue;
                 punchTimer = 0f;
                 PunchHits++;
+                other.PunchHitsTaken++;
                 Vector3 d = Flat(other.Body[Part.Chest].position - Body[Part.Chest].position);
                 other.Body[Part.Chest].AddForce(d * punchKnockback, ForceMode.VelocityChange);
                 OnHit?.Invoke(punchFist.worldCenterOfMass + punchDir * 0.2f, punchDir, 0);
@@ -261,6 +268,7 @@ namespace RagdollFight
         {
             headbuttTimer = 0f;
             HeadbuttHits++;
+            target.HeadbuttHitsTaken++;
             target.KnockOut(headbuttKoDuration);
             OnHit?.Invoke(Body[Part.Head].position + headbuttDir * 0.15f, headbuttDir, 1);
             foreach (var rb in target.Body.bodies)
@@ -291,6 +299,15 @@ namespace RagdollFight
         {
             var input = InputSource != null ? InputSource.ReadInput() : default;
             LastInput = input;
+            if (StatsOpponent != null)
+            {
+                if (input.grabLeft && !prevGrabLeft) GrabTries++;
+                if (input.grabRight && !prevGrabRight) GrabTries++;
+                prevGrabLeft = input.grabLeft;
+                prevGrabRight = input.grabRight;
+                if (LeftHand.GrabbedFighter == StatsOpponent || RightHand.GrabbedFighter == StatsOpponent)
+                    GrabHoldSeconds += dt;
+            }
 
             // ── 의식(기절) ──
             if (koTimer > 0f) { koTimer -= dt; Consciousness = 0f; }
@@ -647,6 +664,11 @@ namespace RagdollFight
             punchTimer = punchCooldownTimer = 0f;
             Stun = 0f;
             PunchCount = PunchHits = StunKOs = 0;
+            PunchHitsTaken = HeadbuttHitsTaken = 0;
+            GrabTries = 0;
+            GrabHoldSeconds = 0f;
+            prevGrabLeft = prevGrabRight = false;
+            LeftHand.RoundOpponentGrabs = RightHand.RoundOpponentGrabs = 0;
             walkPhase = 0f;
         }
     }
